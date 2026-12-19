@@ -1,0 +1,81 @@
+"""Settings for the Raffler bot, read from the .env file.
+
+Every setting has a default, so the bot starts with only DISCORD_TOKEN and
+GUILD_ID set. Call check() at start-up to stop early when those are missing.
+"""
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _int(name: str, default: int) -> int:
+    """Read a whole number, falling back to the default when blank or not a number."""
+    value = os.environ.get(name, "").strip()
+    return int(value) if value.isdigit() else default
+
+
+# --- Discord ---
+TOKEN = os.environ.get("DISCORD_TOKEN", "").strip()
+GUILD_ID = _int("GUILD_ID", 0)
+# Discord user IDs that always count as admin (comma-separated), e.g. ADMIN_IDS=123,456
+ADMIN_IDS = {int(x) for x in os.environ.get("ADMIN_IDS", "").replace(" ", "").split(",") if x.isdigit()}
+STAFF_ROLE = os.environ.get("STAFF_ROLE", "Staff")
+ALERT_ROLE = os.environ.get("ALERT_ROLE", "Drop Alerts")
+
+# --- General ---
+DB_PATH = os.environ.get("DB_PATH", "raffler.db")
+# INFO normally, DEBUG while hunting a bug.
+LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").strip().upper() or "INFO"
+# The store's timezone: used to read times staff type ("8pm") and to show times.
+TIMEZONE = "America/Chicago"
+
+# --- Order rules (change here, then restart the bot) ---
+# How long checked-out items are held while the buyer pays (minutes).
+HOLD_MINUTES = 600
+# How long a buyer has to check out on Target after getting the login (minutes).
+LOGIN_WINDOW_MINUTES = 120
+# Default per-person limit for new products.
+DEFAULT_LIMIT = 2
+# Replacement accounts per order when Target cancels (then refund).
+MAX_REPLACEMENTS = 2
+# Drop Alerts role is pinged at most once per this many minutes.
+DROP_PING_COOLDOWN_MINUTES = 30
+
+# --- Payment (Part A: one set of handles, from seller 1) ---
+# Step 19 moves sellers into the database; until then buyers pay SELLER_1.
+# key: (display name, where to send). A blank handle hides that method.
+_SELLER_1_HANDLES = {
+    "paypal": ("PayPal", os.environ.get("SELLER_1_PAYPAL", "@KietNguyenX")),
+    "venmo": ("Venmo", os.environ.get("SELLER_1_VENMO", "@kietcr321")),
+    "zelle": ("Zelle", os.environ.get("SELLER_1_ZELLE", "-KietNguyen")),
+    "cashapp": ("Cash App", os.environ.get("SELLER_1_CASHAPP", "$KietNguyen05")),
+}
+PAYMENT_METHODS = {key: (name, handle.strip()) for key, (name, handle) in _SELLER_1_HANDLES.items() if handle.strip()}
+
+# --- Gmail sign-in codes (Step 20, unused until then) ---
+MAIL_IMAP_HOST = os.environ.get("MAIL_IMAP_HOST", "imap.gmail.com")
+MAIL_USER = os.environ.get("MAIL_USER", "")
+MAIL_APP_PASSWORD = os.environ.get("MAIL_APP_PASSWORD", "")
+CODE_SENDER = os.environ.get("CODE_SENDER", "")
+CODE_REGEX = os.environ.get("CODE_REGEX", r"\b(\d{6})\b")
+CODE_MAX_AGE_MINUTES = _int("CODE_MAX_AGE_MINUTES", 15)
+
+# --- Store text ---
+STORE_NAME = "Raffle Winners"
+FOOTER = "Raffle Winners · Target raffle wins, checked out by you"
+RETAILER = "Target"
+
+
+def check() -> None:
+    """Stop the bot with a clear message when a required setting is missing."""
+    missing = []
+    if not TOKEN:
+        missing.append("DISCORD_TOKEN (the bot token from the Developer Portal)")
+    if not GUILD_ID:
+        missing.append("GUILD_ID (right-click your server > Copy Server ID)")
+    if not PAYMENT_METHODS:
+        missing.append("at least one SELLER_1_* payment handle")
+    if missing:
+        raise SystemExit("Missing settings in .env:\n  - " + "\n  - ".join(missing))

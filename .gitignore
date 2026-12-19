@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Raffler: databases, logs, backups and local dev files
+*.db
+*.db-wal
+*.db-shm
+logs/
+backups/
+dev/

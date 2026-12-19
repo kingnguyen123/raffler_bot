@@ -1,0 +1,122 @@
+"""What the repo returns: frozen dataclasses with the same fields as the tables.
+
+Using these instead of sqlite3.Row means a typo like order.stauts fails loudly
+instead of quietly returning nothing. from_row() reads only the fields listed
+here, so adding a column in a later migration doesn't break anything.
+"""
+import dataclasses
+import sqlite3
+from dataclasses import dataclass
+from typing import Self
+
+# Orders in these statuses count towards the per-person limit (old common.ACTIVE_STATUSES).
+ACTIVE_STATUSES = ("awaiting_payment", "payment_sent", "paid", "login_sent", "ordered", "shipped",
+                   "target_cancelled", "refund_requested", "complete", "credited")
+# Orders in these statuses are still in progress (the "open orders" count on the home screen).
+OPEN_STATUSES = ("awaiting_payment", "payment_sent", "paid", "login_sent", "ordered", "shipped",
+                 "target_cancelled", "refund_requested")
+
+
+class _Model:
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> Self:
+        return cls(**{f.name: row[f.name] for f in dataclasses.fields(cls)})
+
+    @classmethod
+    def field_names(cls) -> set[str]:
+        return {f.name for f in dataclasses.fields(cls)}
+
+
+@dataclass(frozen=True)
+class Product(_Model):
+    id: int
+    name: str
+    fee_cents: int          # -1 = no fee yet, hidden from the store
+    qty: int                # unused since version 1; stock is the wins table
+    per_person_limit: int
+    expires_at: int
+    image_url: str | None
+    active: int
+    announced: int
+    created_at: int
+
+
+@dataclass(frozen=True)
+class LiveProduct(Product):
+    """A product on sale right now, with its stock."""
+    stock: int              # available, unexpired wins
+    next_exp: int           # soonest expiry among them
+    total: int              # all unexpired wins, any status (for the stock bar)
+
+
+@dataclass(frozen=True)
+class ProductSummary(Product):
+    """One line of /product list."""
+    avail: int              # available, unexpired wins
+    pending: int            # reserved or sold wins
+    nx: int | None          # soonest expiry among available wins
+
+
+@dataclass(frozen=True)
+class Win(_Model):
+    id: int
+    product_id: int
+    email: str | None
+    expires_at: int
+    status: str             # available, reserved, sold, used, cancelled
+    order_code: str | None
+    target_order: str | None
+    source: str | None      # csv or manual
+    created_at: int
+
+
+@dataclass(frozen=True)
+class Order(_Model):
+    code: str
+    user_id: int
+    channel_id: int | None
+    status: str
+    total_cents: int
+    credit_used: int
+    due_cents: int
+    created_at: int
+    hold_until: int
+    pay_method: str | None
+    paid_from: str | None
+    staff_msg_id: int | None
+    replacements: int
+    target_order: str | None
+    login_deadline: int | None
+    order_msg_id: int | None
+    queue_msg_id: int | None
+    tracking: str | None
+
+
+@dataclass(frozen=True)
+class OrderItem(_Model):
+    id: int
+    order_code: str
+    product_id: int
+    product_name: str
+    fee_cents: int
+    qty: int
+
+
+@dataclass(frozen=True)
+class CartLine(_Model):
+    product_id: int
+    qty: int
+    name: str
+    fee_cents: int
+
+
+@dataclass(frozen=True)
+class Event(_Model):
+    id: int
+    at: int
+    actor_id: int | None
+    order_code: str | None
+    action: str
+    from_status: str | None
+    to_status: str | None
+    data: str | None        # JSON

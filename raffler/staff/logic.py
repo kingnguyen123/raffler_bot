@@ -1,0 +1,175 @@
+"""Every staff rule, with no Discord import. The buttons and commands call one function each."""
+import logging
+
+from raffler import config
+from raffler.shared import db, orders, stock, util
+from raffler.shared.db import repo
+from raffler.shared.orders import NotAllowed, Result
+
+log = logging.getLogger("raffler.staff")
+
+
+# ═════════════════════════ order actions ═════════════════════════
+
+def verify(staff_id: int, code: str) -> Result:
+    return orders.transition(code, "verify", staff_id)
+
+
+def reject(staff_id: int, code: str) -> Result:
+    return orders.transition(code, "reject", staff_id)
+
+
+def cancel(staff_id: int, code: str) -> Result:
+    result = orders.transition(code, "cancel", staff_id)
+    stock.mark_dirty()
+    return result
+
+
+def login_template(code: str) -> str:
+    """The pre-filled login text: one 'Account n: email / Password:' block per sold win."""
+    wins = repo.order_wins(code, ("sold",))
+    text = "\n\n".join(f"Account {i}: {w.email or ''}\nPassword: " for i, w in enumerate(wins, 1))
+    return (text or "Email: \nPassword: ")[:1500]
+
+
+def send_login(staff_id: int, code: str, accounts: int) -> Result:
+    """Mark the login as sent. The login text itself is never stored or logged."""
+    return orders.transition(code, "send_login", staff_id, accounts=accounts)
+
+
+def complete(staff_id: int, code: str) -> Result:
+    return orders.transition(code, "complete", staff_id)
+
+
+def target_cancel(staff_id: int | None, code: str) -> Result:
+    """outcome is 'choose' (buyer picks new account or refund) or 'refund' (no replacements left)."""
+    return orders.transition(code, "target_cancel", staff_id)
+
+
+def buyer_fault(staff_id: int, code: str) -> Result:
+    return orders.transition(code, "buyer_fault", staff_id)
+
+
+def refunded(staff_id: int, code: str) -> Result:
+    return orders.transition(code, "refunded", staff_id)
+
+
+_IMPORT_ACTIONS = {"ordered": "placed", "shipped": "shipped", "delivered": "complete", "cancelled": "target_cancel"}
+
+
+def apply_import_event(code: str, kind: str, data: dict) -> Result | None:
+    """Apply one row of the orders CSV to a bot order. None if the order has moved on since."""
+    try:
+        return orders.transition(code, _IMPORT_ACTIONS[kind], None,
+                                 number=data.get("number") or None, tracking=data.get("tracking") or None)
+    except NotAllowed as e:
+        log.info("import event skipped order=%s kind=%s reason=%s", code, kind, e)
+        return None
+
+
+# ═════════════════════════ products ═════════════════════════
+
+def product_add(staff_id: int, name: str, fee: str, limit: int | None = None, image_url: str | None = None,
+                quantity: int | None = None, expires: str | None = None) -> str:
+    """Add a product, or set the fee of an existing one, plus optional manual wins. Returns the reply."""
+    try:
+        fee_cents = util.parse_money(fee)
+        exp = util.parse_time(expires) if quantity else None
+    except ValueError as e:
+        raise NotAllowed(f"Couldn't read that: {e}")
+    now = util.now()
+    if quantity and exp <= now:
+        raise NotAllowed("That expiry time is in the past.")
+    name = name.strip()
+    with db.transaction():
+        p = repo.find_product_by_name(name)
+        if p is None:
+            pid = repo.insert_product(name, fee_cents, limit or config.DEFAULT_LIMIT, now, image_url)
+        else:
+            pid = p.id
+            repo.update_product(pid, fee_cents=fee_cents)
+        for _ in range(max(0, quantity or 0)):
+            repo.insert_win(pid, None, exp, "manual", now)
+        repo.update_product(pid, announced=0)
+    log.info("product add id=%s name=%r fee=%s quantity=%s by=%s", pid, name, fee_cents, quantity, staff_id)
+    stock.mark_dirty()
+    return (f"Saved **{util.short(name)}** at {util.money(fee_cents)}"
+            + (f" with {quantity} wins expiring <t:{exp}:f>" if quantity else "") + ". Run **/drop** to announce it.")
+
+
+def product_edit(staff_id: int, product_id: int, fee: str | None = None, limit: int | None = None,
+                 name: str | None = None, image_url: str | None = None) -> str:
+    if repo.get_product(product_id) is None:
+        raise NotAllowed("Product not found.")
+    changes = {}
+    try:
+        if fee:
+            changes["fee_cents"] = util.parse_money(fee)
+        if limit is not None:
+            changes["per_person_limit"] = max(1, limit)
+        if name:
+            changes["name"] = name.strip()
+        if image_url is not None:
+            changes["image_url"] = image_url or None
+    except ValueError as e:
+        raise NotAllowed(f"Couldn't read that: {e}")
+    if not changes:
+        raise NotAllowed("Nothing to change.")
+    with db.transaction():
+        repo.update_product(product_id, **changes)
+    log.info("product edit id=%s changes=%s by=%s", product_id, changes, staff_id)
+    stock.mark_dirty()
+    return f"Updated product #{product_id}."
+
+
+def product_remove(staff_id: int, product_id: int) -> str:
+    with db.transaction():
+        repo.deactivate_product(product_id)
+        repo.remove_product_from_carts(product_id)
+    log.info("product remove id=%s by=%s", product_id, staff_id)
+    stock.mark_dirty()
+    return f"Removed product #{product_id} from the store."
+
+
+def product_list() -> str:
+    lines = []
+    for p in repo.product_list_rows(util.now()):
+        fee = util.money(p.fee_cents) if p.fee_cents >= 0 else "⚠️ **no fee – hidden**"
+        lines.append(f"`#{p.id}` **{util.short(p.name)}** · {fee} · {p.avail} available · {p.pending} in orders"
+                     f" · limit {p.per_person_limit}" + (f" · next expiry <t:{p.nx}:R>" if p.nx else ""))
+    return ("\n".join(lines) or "No products.")[:1990]
+
+
+# ═════════════════════════ drops and credit ═════════════════════════
+
+def drop_candidates():
+    """Products on sale that haven't been announced yet."""
+    return [p for p in stock.live_products() if not p.announced]
+
+
+def drop_may_ping(now: int) -> bool:
+    """One Drop Alerts ping per cooldown window."""
+    last = int(repo.get_setting("last_drop_ping", "0") or 0)
+    return now - last >= config.DROP_PING_COOLDOWN_MINUTES * 60
+
+
+def mark_dropped(product_ids: list[int], pinged: bool, staff_id: int) -> None:
+    with db.transaction():
+        repo.mark_announced(product_ids, True)
+        if pinged:
+            repo.set_setting("last_drop_ping", util.now())
+    log.info("drop products=%s pinged=%s by=%s", product_ids, pinged, staff_id)
+    stock.mark_dirty()
+
+
+def give_credit(staff_id: int, user_id: int, amount: str) -> int:
+    """Add (or with a minus sign, take) store credit. Returns the new balance."""
+    try:
+        neg = amount.strip().startswith("-")
+        cents = util.parse_money(amount.strip().lstrip("-")) * (-1 if neg else 1)
+    except ValueError:
+        raise NotAllowed("Enter an amount like 5 or -5.")
+    with db.transaction():
+        balance = repo.add_credit(user_id, cents)
+        repo.add_event(staff_id, None, "credit_add", data={"user": user_id, "cents": cents, "balance": balance})
+    return balance

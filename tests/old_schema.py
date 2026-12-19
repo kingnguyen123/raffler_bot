@@ -1,12 +1,5 @@
-"""SQLite storage. All times are unix seconds (UTC); all money is in cents.
-
-Stock is tracked per winning account in the `wins` table:
-  available → reserved (checked out, unpaid) → sold (paid) → used (ordered on Target)
-  cancelled = Target cancelled it or it can't be used again.
-A product with fee_cents = -1 has no price yet and stays hidden from the store.
-"""
+"""The old bot's database exactly as backend/database/db.py builds it, for upgrade tests."""
 import sqlite3
-import time
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS products (
@@ -80,64 +73,34 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 """
 
-# Columns added after the first version: (table, column, definition)
 MIGRATIONS = [
     ("orders", "order_msg_id", "INTEGER"),
     ("orders", "queue_msg_id", "INTEGER"),
     ("orders", "tracking", "TEXT"),
 ]
 
-conn: sqlite3.Connection | None = None
 
-
-def init(path: str) -> None:
-    global conn
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
-    for table, col, kind in MIGRATIONS:
-        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-        if col not in cols:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
-    # Version 1 kept a plain quantity on each product: turn it into win rows once.
-    t = int(time.time())
-    for p in conn.execute("SELECT * FROM products WHERE qty>0").fetchall():
-        for _ in range(p["qty"]):
-            conn.execute("INSERT INTO wins(product_id, email, expires_at, status, source, created_at) "
-                         "VALUES(?, NULL, ?, 'available', 'manual', ?)", (p["id"], p["expires_at"], t))
-        conn.execute("UPDATE products SET qty=0 WHERE id=?", (p["id"],))
-    conn.commit()
-
-
-def q(sql, args=()):
-    return conn.execute(sql, args).fetchall()
-
-
-def q1(sql, args=()):
-    return conn.execute(sql, args).fetchone()
-
-
-def ex(sql, args=()):
-    cur = conn.execute(sql, args)
-    conn.commit()
-    return cur
-
-
-def get_setting(key, default=None):
-    row = q1("SELECT value FROM settings WHERE key=?", (key,))
-    return row["value"] if row else default
-
-
-def set_setting(key, value) -> None:
-    ex("INSERT INTO settings(key, value) VALUES(?, ?) "
-       "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
-
-
-def get_credit(user_id) -> int:
-    row = q1("SELECT cents FROM credits WHERE user_id=?", (user_id,))
-    return row["cents"] if row else 0
-
-
-def add_credit(user_id, cents) -> None:
-    ex("INSERT INTO credits(user_id, cents) VALUES(?, ?) "
-       "ON CONFLICT(user_id) DO UPDATE SET cents=cents+excluded.cents", (user_id, cents))
+def build(path: str, with_columns: bool = True) -> None:
+    """Make an old-bot database with some data in it. with_columns=False is an even older one."""
+    c = sqlite3.connect(path)
+    c.executescript(SCHEMA)
+    if with_columns:
+        for table, col, kind in MIGRATIONS:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+    t = 1_800_000_000
+    c.executemany("INSERT INTO products(name, fee_cents, per_person_limit, created_at) VALUES(?,?,?,?)",
+                  [("Pokémon TCG: Box A", 1500, 2, t), ("One Piece TCG: Box B", 2000, 3, t)])
+    c.executemany("INSERT INTO wins(product_id, email, expires_at, status, order_code, source, created_at) "
+                  "VALUES(?,?,?,?,?,?,?)",
+                  [(1, "a@x.com", t + 9000, "available", None, "csv", t),
+                   (1, "b@x.com", t + 9000, "sold", "SH-OLD00001", "csv", t),
+                   (2, "c@x.com", t + 9000, "available", None, "csv", t)])
+    c.execute("INSERT INTO orders(code, user_id, channel_id, status, total_cents, credit_used, due_cents, "
+              "created_at, hold_until) VALUES('SH-OLD00001', 42, 7, 'paid', 1500, 0, 1500, ?, ?)", (t, t + 7200))
+    c.execute("INSERT INTO order_items(order_code, product_id, product_name, fee_cents, qty) "
+              "VALUES('SH-OLD00001', 1, 'Pokémon TCG: Box A', 1500, 1)")
+    c.execute("INSERT INTO credits(user_id, cents) VALUES(42, 500)")
+    c.execute("INSERT INTO shop_channels(user_id, channel_id) VALUES(42, 7)")
+    c.execute("INSERT INTO settings(key, value) VALUES('ch:drops', '123')")
+    c.commit()
+    c.close()

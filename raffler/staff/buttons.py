@@ -1,0 +1,120 @@
+"""Staff button handlers on the #order-queue cards. Each starts with a staff check.
+
+HANDLERS maps the custom_id prefix to its handler. Keep every prefix: buttons already
+posted in Discord use them.
+"""
+import logging
+
+from raffler import config
+from raffler.shared import cards, perms, ui
+from raffler.shared.db import repo
+from raffler.shared.db.models import Order
+from raffler.shared.orders import NotAllowed, Result
+from raffler.shared.util import money
+from raffler.staff import logic, modals
+
+log = logging.getLogger("raffler.staff")
+
+
+async def _staff_order(inter, code: str) -> Order | None:
+    if not perms.is_staff(inter.user):
+        await ui.deny(inter, "Staff only.")
+        return None
+    o = repo.get_order(code)
+    if o is None:
+        await ui.deny(inter, "Order not found.")
+    return o
+
+
+async def _act(inter, code: str, fn) -> Result | None:
+    """Run one staff action. If the card was out of date, say why and redraw it."""
+    o = await _staff_order(inter, code)
+    if o is None:
+        return None
+    try:
+        result = fn(inter.user.id, o.code)
+    except NotAllowed as e:
+        await ui.deny(inter, str(e))
+        await cards.refresh_cards(o)
+        return None
+    await cards.after_change(inter, result.order)
+    return result
+
+
+async def h_sverify(inter, args):
+    r = await _act(inter, args[0], logic.verify)
+    if r:
+        await cards.ping_buyer(r.order, "✅ payment verified – your login is coming next.")
+
+
+async def h_sreject(inter, args):
+    r = await _act(inter, args[0], logic.reject)
+    if r:
+        await cards.ping_buyer(r.order, f"⚠️ we couldn't find your payment. Check you sent exactly "
+                                        f"{money(r.order.due_cents)} to the right account, then tap **I've sent the "
+                                        f"payment** again. Questions? Type here.")
+
+
+async def h_scancel(inter, args):
+    r = await _act(inter, args[0], logic.cancel)
+    if r:
+        await cards.ping_buyer(r.order, "this order was cancelled by staff. Type here if you have questions.")
+
+
+async def h_slogin(inter, args):
+    o = await _staff_order(inter, args[0])
+    if o is None:
+        return
+    if o.status != "paid":
+        await ui.deny(inter, "This order isn't waiting for a login.")
+        return await cards.refresh_cards(o)
+    await inter.response.send_modal(modals.LoginModal(o.code))
+
+
+async def announce_target_cancel(o: Order, outcome: str | None) -> None:
+    if outcome == "choose":
+        await cards.ping_buyer(o, f"⚠️ {config.RETAILER} cancelled this order. Pick a **new account** or a **refund** "
+                                  f"on your order card.")
+    else:
+        await cards.ping_buyer(o, f"⚠️ {config.RETAILER} cancelled this order again and the replacements are used "
+                                  f"up, so you'll get a refund of {money(o.due_cents)}.")
+        await cards.ping_staff(o, f"replacements used up – please refund {money(o.due_cents)}.")
+
+
+async def h_stcancel(inter, args):
+    r = await _act(inter, args[0], logic.target_cancel)
+    if r:
+        await announce_target_cancel(r.order, r.outcome)
+
+
+async def h_sbuyerfail(inter, args):
+    r = await _act(inter, args[0], logic.buyer_fault)
+    if r:
+        credit = r.order.due_cents + r.order.credit_used
+        await cards.ping_buyer(r.order, f"this order didn't go through because of the card, address or quantity used "
+                                        f"at checkout. Per the store policy you got **{money(credit)} store credit**.")
+
+
+async def h_srefunded(inter, args):
+    r = await _act(inter, args[0], logic.refunded)
+    if r:
+        await cards.ping_buyer(r.order, f"↩️ refund of {money(r.order.due_cents)} sent.")
+
+
+async def h_sdone(inter, args):
+    r = await _act(inter, args[0], logic.complete)
+    if r:
+        await cards.ping_buyer(r.order, "🎉 all done – enjoy your pull!")
+
+
+# custom_id prefix → handler. Keep these names: buttons already posted on Discord use them.
+HANDLERS = {
+    "sverify": h_sverify,
+    "sreject": h_sreject,
+    "scancel": h_scancel,
+    "slogin": h_slogin,
+    "stcancel": h_stcancel,
+    "sbuyerfail": h_sbuyerfail,
+    "srefunded": h_srefunded,
+    "sdone": h_sdone,
+}
