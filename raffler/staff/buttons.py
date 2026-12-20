@@ -6,7 +6,7 @@ posted in Discord use them.
 import logging
 
 from raffler import config
-from raffler.shared import cards, perms, ui
+from raffler.shared import cards, orders, perms, ui
 from raffler.shared.db import repo
 from raffler.shared.db.models import Order
 from raffler.shared.orders import NotAllowed, Result
@@ -44,7 +44,12 @@ async def _act(inter, code: str, fn) -> Result | None:
 async def h_sverify(inter, args):
     r = await _act(inter, args[0], logic.verify)
     if r:
-        await cards.ping_buyer(r.order, "✅ payment verified – your login is coming next.")
+        if orders.is_in_hand(r.order.code):
+            await cards.ping_buyer(r.order, "✅ payment verified – we're packing your items.")
+        else:
+            await cards.ping_buyer(r.order, "✅ payment verified – your login is coming next.")
+        if r.outcome and r.outcome.startswith("split:"):  # mixed order: the in-hand part got its own order
+            await cards.post_split_orders(r.order)
 
 
 async def h_sreject(inter, args):
@@ -102,9 +107,30 @@ async def h_srefunded(inter, args):
 
 
 async def h_sdone(inter, args):
-    r = await _act(inter, args[0], logic.complete)
-    if r:
-        await cards.ping_buyer(r.order, "🎉 all done – enjoy your pull!")
+    """Mark complete. Raffle orders first ask for the retailer order number (filled in if the buyer gave it)."""
+    o = await _staff_order(inter, args[0])
+    if o is None:
+        return
+    if orders.is_in_hand(o.code):  # shipped already, with tracking: nothing more to ask
+        r = await _act(inter, o.code, logic.complete)
+        if r:
+            await cards.ping_buyer(r.order, "🎉 all done – enjoy!")
+        return
+    if o.status not in ("login_sent", "ordered", "shipped"):
+        await ui.deny(inter, "This order can't be completed yet.")
+        return await cards.refresh_cards(o)
+    await inter.response.send_modal(modals.CompleteModal(o.code, o.target_order))
+
+
+async def h_sship(inter, args):
+    """Mark shipped (in-hand orders): ask for the tracking number."""
+    o = await _staff_order(inter, args[0])
+    if o is None:
+        return
+    if o.status != "paid" or not orders.is_in_hand(o.code):
+        await ui.deny(inter, "This order isn't waiting to be shipped.")
+        return await cards.refresh_cards(o)
+    await inter.response.send_modal(modals.ShipModal(o.code))
 
 
 # custom_id prefix → handler. Keep these names: buttons already posted on Discord use them.
@@ -117,4 +143,5 @@ HANDLERS = {
     "sbuyerfail": h_sbuyerfail,
     "srefunded": h_srefunded,
     "sdone": h_sdone,
+    "sship": h_sship,
 }

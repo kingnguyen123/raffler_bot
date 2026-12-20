@@ -4,7 +4,7 @@ import logging
 from raffler import config
 from raffler.shared import db, orders, stock, util
 from raffler.shared.db import repo
-from raffler.shared.db.models import Order
+from raffler.shared.db.models import IN_HAND, Order
 from raffler.shared.orders import NotAllowed, S
 
 log = logging.getLogger("raffler.buyer")
@@ -58,8 +58,14 @@ def empty_cart(uid: int) -> str:
 
 # ═════════════════════════ checkout ═════════════════════════
 
-def checkout(uid: int, channel_id: int | None) -> tuple[Order | None, str | None]:
-    """Turn the cart into an order. Returns (order, None) or (None, problem)."""
+def needs_address(uid: int) -> bool:
+    """True if the cart holds in-hand items, which ship to the buyer."""
+    return any(line.kind == IN_HAND for line in repo.cart_lines(uid))
+
+
+def checkout(uid: int, channel_id: int | None, ship_address: str | None = None) -> tuple[Order | None, str | None]:
+    """Turn the cart into an order. Returns (order, None) or (None, problem).
+    ship_address (JSON from shared/address.py) is needed when the cart has in-hand items."""
     lines = repo.cart_lines(uid)
     if not lines:
         return None, "Your cart is empty."
@@ -82,7 +88,7 @@ def checkout(uid: int, channel_id: int | None) -> tuple[Order | None, str | None
     # No awaits in here, so nobody else can grab the same accounts in between.
     try:
         with db.transaction():
-            order = orders.create_order(uid, channel_id, keep, util.now())
+            order = orders.create_order(uid, channel_id, keep, util.now(), ship_address)
             repo.clear_cart(uid)
     except NotAllowed as e:
         return None, str(e)

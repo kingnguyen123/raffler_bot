@@ -4,6 +4,7 @@ import logging
 from raffler import config
 from raffler.shared import db, orders, stock, util
 from raffler.shared.db import repo
+from raffler.shared.db.models import IN_HAND, IN_HAND_EXPIRES, RAFFLE
 from raffler.shared.orders import NotAllowed, Result
 
 log = logging.getLogger("raffler.staff")
@@ -37,8 +38,18 @@ def send_login(staff_id: int, code: str, accounts: int) -> Result:
     return orders.transition(code, "send_login", staff_id, accounts=accounts)
 
 
-def complete(staff_id: int, code: str) -> Result:
-    return orders.transition(code, "complete", staff_id)
+def ship(staff_id: int, code: str, tracking: str) -> Result:
+    """An in-hand order went out: save the tracking number."""
+    tracking = " ".join((tracking or "").split())
+    if not tracking:
+        raise NotAllowed("Enter the tracking number.")
+    return orders.transition(code, "ship", staff_id, tracking=tracking)
+
+
+def complete(staff_id: int, code: str, number: str | None = None) -> Result:
+    """number: the retailer order (confirmation) number, saved on the order when given."""
+    number = (number or "").strip() or None
+    return orders.transition(code, "complete", staff_id, number=number)
 
 
 def target_cancel(staff_id: int | None, code: str) -> Result:
@@ -70,29 +81,46 @@ def apply_import_event(code: str, kind: str, data: dict) -> Result | None:
 # ═════════════════════════ products ═════════════════════════
 
 def product_add(staff_id: int, name: str, fee: str, limit: int | None = None, image_url: str | None = None,
-                quantity: int | None = None, expires: str | None = None) -> str:
-    """Add a product, or set the fee of an existing one, plus optional manual wins. Returns the reply."""
+                quantity: int | None = None, expires: str | None = None, in_hand: bool = False) -> str:
+    """Add a product, or set the fee of an existing one, plus optional stock. Returns the reply.
+
+    Raffle product: fee is the win fee; quantity + expires add wins without a CSV.
+    In-hand product (in_hand=True): fee is the full price including shipping; quantity adds units on hand.
+    """
+    name = name.strip()
+    existing = repo.find_product_by_name(name)
+    if existing is not None and in_hand and existing.kind != IN_HAND:
+        raise NotAllowed(f"**{util.short(existing.name)}** is already a raffle product. Use a different name.")
+    in_hand = in_hand or (existing is not None and existing.kind == IN_HAND)
     try:
         fee_cents = util.parse_money(fee)
-        exp = util.parse_time(expires) if quantity else None
+        exp = util.parse_time(expires) if quantity and not in_hand else None
     except ValueError as e:
         raise NotAllowed(f"Couldn't read that: {e}")
     now = util.now()
-    if quantity and exp <= now:
+    if in_hand:
+        exp = IN_HAND_EXPIRES
+        if existing is None and not quantity:
+            raise NotAllowed("Add **quantity**: how many you have on hand.")
+    elif quantity and exp <= now:
         raise NotAllowed("That expiry time is in the past.")
-    name = name.strip()
+    kind = IN_HAND if in_hand else RAFFLE
     with db.transaction():
-        p = repo.find_product_by_name(name)
-        if p is None:
-            pid = repo.insert_product(name, fee_cents, limit or config.DEFAULT_LIMIT, now, image_url)
+        if existing is None:
+            pid = repo.insert_product(name, fee_cents, limit or config.DEFAULT_LIMIT, now, image_url, kind)
         else:
-            pid = p.id
+            pid = existing.id
             repo.update_product(pid, fee_cents=fee_cents)
         for _ in range(max(0, quantity or 0)):
-            repo.insert_win(pid, None, exp, "manual", now)
+            repo.insert_win(pid, None, exp, "inhand" if in_hand else "manual", now)
         repo.update_product(pid, announced=0)
-    log.info("product add id=%s name=%r fee=%s quantity=%s by=%s", pid, name, fee_cents, quantity, staff_id)
+    log.info("product add id=%s name=%r kind=%s fee=%s quantity=%s by=%s", pid, name, kind, fee_cents, quantity,
+             staff_id)
     stock.mark_dirty()
+    if in_hand:
+        added = f" and added {quantity} on hand" if quantity else ""
+        return (f"Saved in-hand item **{util.short(name)}** at {util.money(fee_cents)} (shipping included){added}. "
+                f"Run **/drop** to announce it.")
     return (f"Saved **{util.short(name)}** at {util.money(fee_cents)}"
             + (f" with {quantity} wins expiring <t:{exp}:f>" if quantity else "") + ". Run **/drop** to announce it.")
 
@@ -135,8 +163,9 @@ def product_list() -> str:
     lines = []
     for p in repo.product_list_rows(util.now()):
         fee = util.money(p.fee_cents) if p.fee_cents >= 0 else "⚠️ **no fee – hidden**"
+        when = " · 📦 in hand" if p.kind == IN_HAND else (f" · next expiry <t:{p.nx}:R>" if p.nx else "")
         lines.append(f"`#{p.id}` **{util.short(p.name)}** · {fee} · {p.avail} available · {p.pending} in orders"
-                     f" · limit {p.per_person_limit}" + (f" · next expiry <t:{p.nx}:R>" if p.nx else ""))
+                     f" · limit {p.per_person_limit}{when}")
     return ("\n".join(lines) or "No products.")[:1990]
 
 

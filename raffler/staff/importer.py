@@ -14,6 +14,7 @@ import time
 from raffler import config
 from raffler.shared import db, stock, util
 from raffler.shared.db import repo
+from raffler.shared.db.models import IN_HAND
 
 log = logging.getLogger("raffler.import")
 
@@ -70,6 +71,10 @@ def import_wins(text: str, fee_cents: int | None = None, limit: int | None = Non
                 log.debug("row=%d reason=expired email=%s", n, util.mask_email(email))
                 continue
             p = by_name.get(util.norm(name))
+            if p is not None and p.kind == IN_HAND:
+                s["bad"] += 1
+                log.debug("row=%d reason=in_hand_product product=%s", n, p.id)
+                continue
             if p is None:
                 clean = re.sub(r"\s+", " ", name).strip()
                 pid = repo.insert_product(clean, fee_cents if fee_cents is not None else -1,

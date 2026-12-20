@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 
 from raffler.shared import db, util
 from raffler.shared.db.models import (ACTIVE_STATUSES, OPEN_STATUSES, CartLine, Event, LiveProduct, Order,
-                                      OrderItem, Product, ProductSummary, Win)
+                                      RAFFLE, OrderItem, Product, ProductSummary, Win)
 
 log = logging.getLogger("raffler.db")
 
@@ -61,10 +61,10 @@ def find_product_by_name(name: str) -> Product | None:
 
 
 def insert_product(name: str, fee_cents: int, per_person_limit: int, now: int,
-                   image_url: str | None = None) -> int:
+                   image_url: str | None = None, kind: str = RAFFLE) -> int:
     """Add a product with no stock. Returns its id."""
-    cur = _ex("INSERT INTO products(name, fee_cents, qty, per_person_limit, expires_at, image_url, created_at) "
-              "VALUES(?,?,0,?,0,?,?)", (name, fee_cents, per_person_limit, image_url, now))
+    cur = _ex("INSERT INTO products(name, fee_cents, qty, per_person_limit, expires_at, image_url, created_at, kind) "
+              "VALUES(?,?,0,?,0,?,?,?)", (name, fee_cents, per_person_limit, image_url, now, kind))
     return cur.lastrowid
 
 
@@ -224,9 +224,34 @@ def insert_order(code: str, user_id: int, channel_id: int | None, status: str, t
         (code, user_id, channel_id, status, total_cents, credit_used, due_cents, created_at, hold_until))
 
 
-def insert_order_item(order_code: str, product_id: int, product_name: str, fee_cents: int, qty: int) -> None:
-    _ex("INSERT INTO order_items(order_code, product_id, product_name, fee_cents, qty) VALUES(?,?,?,?,?)",
-        (order_code, product_id, product_name, fee_cents, qty))
+def insert_order_item(order_code: str, product_id: int, product_name: str, fee_cents: int, qty: int,
+                      kind: str = RAFFLE) -> None:
+    _ex("INSERT INTO order_items(order_code, product_id, product_name, fee_cents, qty, kind) VALUES(?,?,?,?,?,?)",
+        (order_code, product_id, product_name, fee_cents, qty, kind))
+
+
+def order_kinds(order_code: str) -> set[str]:
+    """Which kinds of item an order holds: {RAFFLE}, {IN_HAND} or both."""
+    return {r["kind"] for r in _q("SELECT DISTINCT kind FROM order_items WHERE order_code=?", (order_code,))}
+
+
+def move_items(from_code: str, to_code: str, kind: str) -> None:
+    """Move one kind of item, and its wins or units, to another order (splitting a mixed order)."""
+    _ex("UPDATE order_items SET order_code=? WHERE order_code=? AND kind=?", (to_code, from_code, kind))
+    _ex("UPDATE wins SET order_code=? WHERE order_code=? AND product_id IN (SELECT id FROM products WHERE kind=?)",
+        (to_code, from_code, kind))
+
+
+def child_orders(parent_code: str) -> list[Order]:
+    return [Order.from_row(r) for r in _q("SELECT * FROM orders WHERE parent_code=? ORDER BY created_at",
+                                          (parent_code,))]
+
+
+def last_address(user_id: int) -> str | None:
+    """The shipping address (JSON) on this buyer's latest order that has one, to fill the form in."""
+    row = _q1("SELECT ship_address FROM orders WHERE user_id=? AND ship_address IS NOT NULL "
+              "ORDER BY created_at DESC LIMIT 1", (user_id,))
+    return row["ship_address"] if row else None
 
 
 def order_items(order_code: str) -> list[OrderItem]:
@@ -266,7 +291,7 @@ def expired_holds(now: int) -> list[Order]:
 # ═════════════════════════ carts ═════════════════════════
 
 def cart_lines(user_id: int) -> list[CartLine]:
-    rows = _q("SELECT c.product_id, c.qty, p.name, p.fee_cents FROM carts c JOIN products p ON p.id=c.product_id "
+    rows = _q("SELECT c.product_id, c.qty, p.name, p.fee_cents, p.kind FROM carts c JOIN products p ON p.id=c.product_id "
               "WHERE c.user_id=? ORDER BY p.id", (user_id,))
     return [CartLine.from_row(r) for r in rows]
 

@@ -19,6 +19,9 @@ def check(view):
     view.to_components()
     assert view.total_children_count <= MAX_COMPONENTS
     assert len(fd.view_text(view)) <= MAX_TEXT
+    ids = fd.custom_ids(view)
+    dupes = {i for i in ids if ids.count(i) > 1}
+    assert not dupes, f"Discord rejects duplicate custom ids: {dupes}"
     return fd.view_text(view)
 
 

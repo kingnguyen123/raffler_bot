@@ -57,7 +57,8 @@ def test_prefixes_are_all_kept():
     old = {"nav", "browse", "clearf", "add", "cinc", "cdec", "crem", "cartempty", "checkout", "paym", "pay", "chg",
            "sent", "ordcancel", "placed", "repl", "refund", "order", "ordref", "browse_store", "alerts", "sverify",
            "sreject", "scancel", "slogin", "stcancel", "sbuyerfail", "srefunded", "sdone"}
-    assert set(bb.HANDLERS) | set(sb.HANDLERS) == old
+    new = {"sship"}  # in-hand items: Mark shipped
+    assert set(bb.HANDLERS) | set(sb.HANDLERS) == old | new
     assert not set(bb.HANDLERS) & set(sb.HANDLERS)
 
 
@@ -143,9 +144,14 @@ async def test_pay_and_verify_and_login_and_complete(discord_env):
     await modal.on_submit(click(discord_env.buyer, "", order_card))
     assert repo.get_order(o.code).target_order == "T-555"
 
-    await press(sb.h_sdone, click(discord_env.staff, f"sdone:{o.code}", queue_card))
-    assert repo.get_order(o.code).status == "complete"
-    assert "all done" in thread.sent[-1].content
+    inter = await press(sb.h_sdone, click(discord_env.staff, f"sdone:{o.code}", queue_card))
+    modal = inter.last()[1]["modal"]
+    assert isinstance(modal, sm.CompleteModal) and modal.number.default == "T-555"  # the buyer's number, filled in
+    assert repo.get_order(o.code).status == "ordered"  # nothing changes until the form is sent
+    modal.number._value = " T-556 "  # staff corrects it
+    await modal.on_submit(click(discord_env.staff, "", queue_card))
+    assert repo.get_order(o.code).status == "complete" and repo.get_order(o.code).target_order == "T-556"
+    assert "all done" in thread.sent[-1].content and "T-556" in thread.sent[-1].content
     actions = [e.action for e in repo.events_for_order(o.code)]
     assert actions == ["checkout", "pay_method", "pay_method", "pay_method", "payment_sent", "verify",
                        "send_login", "placed", "complete"]

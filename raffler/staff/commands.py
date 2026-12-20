@@ -8,7 +8,8 @@ from discord import app_commands
 from raffler import config
 from raffler.shared import cards, perms, threads, ui, util
 from raffler.shared.db import repo
-from raffler.shared.ui import G, ORANGE, T, btn, card, row, screen, ts
+from raffler.shared.db.models import IN_HAND
+from raffler.shared.ui import G, ORANGE, T, btn, card, row, screen, ts, when_text
 from raffler.shared.util import money, short, urgency
 from raffler.staff import buttons, importer, logic, setup as server_setup, views
 
@@ -45,14 +46,17 @@ async def product_autocomplete(inter: discord.Interaction, current: str):
     return out
 
 
-@product_group.command(name="add", description="Add a product (stock comes from /import wins, or quantity + expires)")
-@app_commands.describe(name="Product name", fee="Win fee, e.g. 5 or 12.50", limit="Per-person limit",
-                       image_url="Picture link", quantity="Optional: add this many wins without a CSV",
-                       expires="Needed with quantity, e.g. 2026-12-07 10:00 AM")
+@product_group.command(name="add", description="Add a raffle product or an in-hand item you ship yourself")
+@app_commands.describe(name="Product name", fee="Raffle: the win fee. In-hand: the full price incl. shipping",
+                       limit="Per-person limit", image_url="Picture link",
+                       quantity="Raffle: wins to add without a CSV. In-hand: how many you have on hand",
+                       expires="Raffle with quantity only, e.g. 2026-12-07 10:00 AM",
+                       in_hand="True for an item you have on hand and ship to the buyer")
 async def product_add(inter: discord.Interaction, name: str, fee: str, limit: int | None = None,
-                      image_url: str | None = None, quantity: int | None = None, expires: str | None = None):
+                      image_url: str | None = None, quantity: int | None = None, expires: str | None = None,
+                      in_hand: bool = False):
     if await _staff_only(inter):
-        msg = logic.product_add(inter.user.id, name, fee, limit, image_url, quantity, expires)
+        msg = logic.product_add(inter.user.id, name, fee, limit, image_url, quantity, expires, in_hand)
         await inter.response.send_message(msg, ephemeral=True)
 
 
@@ -162,14 +166,17 @@ async def cmd_drop(inter: discord.Interaction):
         return await ui.deny(inter, "Nothing new to announce. Import wins with /import wins (and set a fee).")
     role = perms.alert_role(inter.guild)
     ping = role is not None and logic.drop_may_ping(util.now())
-    lines = "\n".join(f"{urgency(p.next_exp)} **{short(p.name)}** × {p.stock} · {money(p.fee_cents)} "
-                      f"· expires {ts(p.next_exp, 'R')}" for p in new[:15])
+    lines = "\n".join(f"{'📦' if p.kind == IN_HAND else urgency(p.next_exp)} **{short(p.name)}** × {p.stock} · "
+                      f"{money(p.fee_cents)} · {when_text(p.kind, p.next_exp)}" for p in new[:15])
     pics = [p.image_url for p in new if p.image_url][:10]
     gallery = discord.ui.MediaGallery(*[discord.MediaGalleryItem(u) for u in pics]) if pics else None
     view = screen(card(
-        T((f"{role.mention}\n" if ping else "") + "# 🎟️ New wins just dropped!"),
+        T((f"{role.mention}\n" if ping else "") + ("# 🎟️ New wins just dropped!" if any(p.kind != IN_HAND for p in new)
+                                                   else "# 📦 New items just dropped!")),
         gallery, T(lines),
-        T(f"-# Prices are win fees – you pay {config.RETAILER} retail at checkout."),
+        T("-# " + " · ".join(x for x in (
+            f"Win prices are fees – you pay {config.RETAILER} retail at checkout" if any(p.kind != IN_HAND for p in new)
+            else "", "📦 in-hand prices include shipping" if any(p.kind == IN_HAND for p in new) else "") if x)),
         row(btn("Shop now", "browse_store", G, "🛍️")), color=ORANGE))
     await inter.response.defer(ephemeral=True)
     await ch.send(view=view, allowed_mentions=discord.AllowedMentions(roles=[role] if ping else False))

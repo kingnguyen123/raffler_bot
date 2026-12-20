@@ -1,8 +1,8 @@
 """Staff screens: the queue card, the login card and the info posts. Read-only."""
 from raffler import config
-from raffler.shared import texts
+from raffler.shared import address, texts
 from raffler.shared.db import repo
-from raffler.shared.db.models import Order
+from raffler.shared.db.models import IN_HAND, Order
 from raffler.shared.ui import (D, G, GREEN, ORANGE, P, S, SLATE, STATUS, TEAL, T, btn, card, items_text, jump, link,
                                mention_for, payment_name, row, screen, sep, ts)
 from raffler.shared.util import money
@@ -13,21 +13,33 @@ def staff_view(o: Order):
     o = repo.get_order(o.code)
     c, s = o.code, o.status
     label, emo, color = STATUS.get(s, (s, "•", SLATE))
-    accts = repo.order_wins(c)
+    in_hand = repo.order_kinds(c) == {IN_HAND}
+    accts = [w for w in repo.order_wins(c) if w.source != "inhand"]
     acct_lines = "\n".join(f"`{w.email or 'no email'}` · {w.status} · exp {ts(w.expires_at, 'R')}"
                            for w in accts[:10]) or "—"
     info = (f"Buyer <@{o.user_id}> · {money(o.due_cents)}"
             + (f" (+{money(o.credit_used)} credit)" if o.credit_used else "")
             + (f"\nPaid with **{payment_name(o.pay_method)}** from **{o.paid_from}**" if o.paid_from else "")
-            + f"\nReplacements {o.replacements}/{config.MAX_REPLACEMENTS}"
-            + (f" · {config.RETAILER} order **{o.target_order}**" if o.target_order else ""))
+            + ("" if in_hand else f"\nReplacements {o.replacements}/{config.MAX_REPLACEMENTS}")
+            + (f" · {config.RETAILER} order **{o.target_order}**" if o.target_order else "")
+            + (f"\n📦 Shipping part of `{o.parent_code}` (paid together)" if o.parent_code else ""))
     children = [T(f"## {emo} `{c}` · {label}\n-# placed {ts(o.created_at)}"), sep(),
-                T(f"{items_text(repo.order_items(c))}\n{info}"), T(f"**Accounts**\n{acct_lines}")]
+                T(f"{items_text(repo.order_items(c))}\n{info}")]
+    if accts or not o.ship_address:
+        children.append(T(f"**Accounts**\n{acct_lines}"))
+    if o.ship_address:
+        shipped = (f"\nShipped {ts(o.shipped_at, 'd')} · tracking `{o.tracking or '—'}`" if o.shipped_at
+                   else "\n-# Not shipped yet")
+        children.append(T(f"**📬 Ship to**\n```\n{address.lines(o.ship_address)}\n```{shipped}"))
     acts = []
     if s == "payment_sent":
         acts = [btn("Verify payment", f"sverify:{c}", G, "✅"), btn("Not found", f"sreject:{c}", D)]
+    elif s == "paid" and in_hand:
+        acts = [btn("Mark shipped", f"sship:{c}", P, "📦")]
     elif s == "paid":
         acts = [btn("Send login", f"slogin:{c}", P, "🔑")]
+    elif s == "shipped" and in_hand:
+        acts = [btn("Mark complete", f"sdone:{c}", G)]
     elif s in ("login_sent", "ordered", "shipped"):
         acts = [btn("Mark complete", f"sdone:{c}", G), btn(f"{config.RETAILER} cancelled", f"stcancel:{c}", D),
                 btn("Buyer's fault → credit", f"sbuyerfail:{c}", S)]

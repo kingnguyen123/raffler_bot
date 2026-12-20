@@ -84,6 +84,16 @@ async def refresh_cards(o: Order) -> None:
             log.warning("edit failed call=%s order=%s status=%s err=%s", fn.__name__, o.code, e.status, e.text)
 
 
+async def post_split_orders(o: Order) -> None:
+    """After a mixed order is paid, its in-hand items become their own shipping order: post its cards."""
+    for child in repo.child_orders(o.code):
+        if child.order_msg_id:
+            continue
+        await refresh_cards(child)
+        await ping_buyer(child, f"📦 your in-hand items now have their own card – we'll ship them and post the "
+                                f"tracking number here. (Paid together with `{o.code}`.)")
+
+
 async def ping_buyer(o: Order, text: str) -> None:
     """Card edits don't notify anyone, so send a one-line ping with a link to the card."""
     o = repo.get_order(o.code)

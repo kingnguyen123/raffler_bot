@@ -10,7 +10,7 @@ import discord
 
 from raffler import config
 from raffler.buyer import logic, modals, views
-from raffler.shared import cards, db, perms, threads, ui
+from raffler.shared import cards, db, orders, perms, threads, ui
 from raffler.shared.db import repo
 from raffler.shared.util import money
 from raffler.shared.orders import NotAllowed
@@ -86,16 +86,29 @@ async def h_checkout(inter, args):
     if lock.locked():  # a double click: the first one is already placing the order
         log.info("checkout double click ignored user=%s", member.id)
         return await inter.response.defer()
+    if logic.needs_address(member.id):  # in-hand items ship: ask where to first
+        return await inter.response.send_modal(modals.AddressModal(repo.last_address(member.id), place_order))
+    await place_order(inter, None)
+
+
+async def place_order(inter, ship_address: str | None):
+    """Check out the cart. Called by the Check out button, /checkout, or the shipping address form."""
+    member = inter.user
+    lock = _checkout_locks.setdefault(member.id, asyncio.Lock())
+    if lock.locked():
+        log.info("checkout double click ignored user=%s", member.id)
+        return await inter.response.defer()
     async with lock:
         # Creating a thread can take longer than the 3 seconds Discord allows, so answer first.
-        if inter.type == discord.InteractionType.component:
+        if inter.message is not None and inter.type in (discord.InteractionType.component,
+                                                        discord.InteractionType.modal_submit):
             await inter.response.defer()
         else:
             await inter.response.defer(ephemeral=True, thinking=True)
         if not repo.cart_lines(member.id):
             return await ui.show(inter, views.cart_view(member.id, "⚠️ Your cart is empty."))
         thread = await threads.get_or_create_thread(member)
-        order, problem = logic.checkout(member.id, thread.id)
+        order, problem = logic.checkout(member.id, thread.id, ship_address)
         if problem:
             return await ui.show(inter, views.cart_view(member.id, f"⚠️ {problem}"))
         msg = await thread.send(view=views.order_view(order))
@@ -103,8 +116,12 @@ async def h_checkout(inter, args):
             repo.update_order(order.code, order_msg_id=msg.id)
         await ui.show(inter, views.order_placed_view(member.id, order, msg.jump_url))
     await cards.refresh_queue_card(order)
+    await cards.post_split_orders(order)  # paid in full with credit: the in-hand part gets its own card
     if order.status == "paid":  # fully covered by store credit
-        await cards.ping_staff(order, "paid with store credit – please send the login.")
+        todo = "ship it" if orders.is_in_hand(order.code) else "send the login"
+        await cards.ping_staff(order, f"paid with store credit – please {todo}.")
+        for child in repo.child_orders(order.code):
+            await cards.ping_staff(child, "paid with store credit – please ship it.")
 
 
 # ═════════════════════════ the order card ═════════════════════════

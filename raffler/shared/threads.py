@@ -10,6 +10,7 @@ from raffler import config
 from raffler.shared import db, runtime
 from raffler.shared.db import repo
 from raffler.shared.db.models import Order
+from raffler.shared.orders import NotAllowed
 
 log = logging.getLogger("raffler.threads")
 
@@ -65,7 +66,7 @@ async def _find_existing(member: discord.Member) -> Where | None:
 async def create_thread(member: discord.Member) -> discord.Thread:
     parent = orders_parent()
     if parent is None:
-        raise RuntimeError("#my-orders isn't set up yet – an admin needs to run /setup.")
+        raise NotAllowed("The store isn't fully set up yet – ask staff to run /setup, then try again. Your cart is saved.")
     thread = await parent.create_thread(
         name=f"orders-{slugify(member.display_name)}-{member.id}", type=discord.ChannelType.private_thread,
         invitable=False, auto_archive_duration=10080)

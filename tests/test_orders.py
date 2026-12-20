@@ -4,16 +4,17 @@ from helpers import BUYER, STAFF, T0, order_in, product, snapshot, win_statuses
 from raffler import config
 from raffler.shared import orders
 from raffler.shared.db import repo
+from raffler.shared.db.models import IN_HAND
 from raffler.shared.orders import S, TRANSITIONS, NotAllowed
 
 DATA = {"payment_sent": {"paid_from": "@buyer"}, "placed": {"number": "T-100"},
-        "shipped": {"number": "T-100", "tracking": "1Z"}}
+        "shipped": {"number": "T-100", "tracking": "1Z"}, "ship": {"tracking": "9400"}}
 
 
 @pytest.mark.parametrize("action", sorted(TRANSITIONS))
 @pytest.mark.parametrize("status", [s.value for s in S])
 def test_every_action_from_every_status(conn, clock, action, status):
-    pid = product()
+    pid = product(kind=IN_HAND) if action == "ship" else product()
     code = order_in(status, pid)
     before = snapshot(code)
     allowed = status in TRANSITIONS[action][0]

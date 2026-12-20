@@ -6,7 +6,7 @@ import discord
 from raffler import config
 from raffler.shared import util
 from raffler.shared.db import repo
-from raffler.shared.db.models import OrderItem
+from raffler.shared.db.models import IN_HAND, OrderItem
 
 log = logging.getLogger("raffler.ui")
 
@@ -110,7 +110,15 @@ def mention_for(key: str) -> str:
 
 
 def items_text(items: list[OrderItem]) -> str:
-    return "\n".join(f"**{i.qty}×** {util.short(i.product_name)} · {util.money(i.fee_cents)} each" for i in items)
+    return "\n".join(f"**{i.qty}×** {'📦 ' if i.kind == IN_HAND else ''}{util.short(i.product_name)} · "
+                     f"{util.money(i.fee_cents)} each" for i in items)
+
+
+def when_text(kind: str, next_exp: int | None) -> str:
+    """How long a product lasts: a win's expiry, or 📦 in hand (in-hand items don't expire)."""
+    if kind == IN_HAND:
+        return "📦 in hand · ships to you"
+    return f"{util.urgency(next_exp)} win expires {ts(next_exp, 'R')}" if next_exp else ""
 
 
 def payment_name(key: str | None) -> str:

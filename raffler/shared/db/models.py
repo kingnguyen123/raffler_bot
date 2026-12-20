@@ -9,6 +9,10 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Self
 
+RAFFLE = "raffle"          # a raffle win: the buyer gets a login and checks out on the retailer
+IN_HAND = "inhand"         # an item on hand: staff ship it to the buyer's address
+IN_HAND_EXPIRES = 4102444800  # 2100-01-01: in-hand units never expire
+
 # Orders in these statuses count towards the per-person limit (old common.ACTIVE_STATUSES).
 ACTIVE_STATUSES = ("awaiting_payment", "payment_sent", "paid", "login_sent", "ordered", "shipped",
                    "target_cancelled", "refund_requested", "complete", "credited")
@@ -39,6 +43,7 @@ class Product(_Model):
     active: int
     announced: int
     created_at: int
+    kind: str               # RAFFLE or IN_HAND
 
 
 @dataclass(frozen=True)
@@ -90,6 +95,9 @@ class Order(_Model):
     order_msg_id: int | None
     queue_msg_id: int | None
     tracking: str | None
+    ship_address: str | None    # JSON (see shared/address.py), orders with in-hand items
+    shipped_at: int | None
+    parent_code: str | None     # the mixed order this shipping order was split from
 
 
 @dataclass(frozen=True)
@@ -100,6 +108,7 @@ class OrderItem(_Model):
     product_name: str
     fee_cents: int
     qty: int
+    kind: str
 
 
 @dataclass(frozen=True)
@@ -108,6 +117,7 @@ class CartLine(_Model):
     qty: int
     name: str
     fee_cents: int
+    kind: str
 
 
 @dataclass(frozen=True)

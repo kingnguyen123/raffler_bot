@@ -10,6 +10,7 @@ from raffler.shared.ui import G, ORANGE, P, btn
 from raffler.staff import views
 
 log = logging.getLogger("raffler.staff")
+CATEGORY_LIMIT = 50  # Discord's limit of channels in one category
 
 
 async def get_or_create_role(guild: discord.Guild, name: str, **kwargs) -> discord.Role:
@@ -39,16 +40,27 @@ async def get_or_create_category(guild, key, name, overwrites) -> discord.Catego
     return cat
 
 
+def _full(category: discord.CategoryChannel) -> bool:
+    return len(category.channels) >= CATEGORY_LIMIT
+
+
 async def get_or_create_channel(guild, key, name, category, overwrites, topic) -> discord.TextChannel:
     cid = repo.get_setting(f"ch:{key}")
     ch = guild.get_channel(int(cid)) if cid else None
     if ch is None:
         ch = discord.utils.get(category.text_channels, name=name)
     if ch is None:
+        if _full(category):
+            # e.g. the orders category still holds the old bot's shop channels: use a second category
+            log.warning("setup category full key=%s category=%s channels=%d", key, category.id,
+                        len(category.channels))
+            category = await get_or_create_category(guild, f"{key}_more", f"{category.name} ➕", overwrites)
         ch = await guild.create_text_channel(name, category=category, overwrites=overwrites, topic=topic,
                                              reason="Raffler setup")
-        log.info("setup channel created key=%s", key)
+        log.info("setup channel created key=%s category=%s", key, category.id)
     else:
+        if ch.category_id != category.id and _full(category):
+            category = ch.category  # leave it where it is rather than move it into a full category
         await ch.edit(overwrites=overwrites, topic=topic, category=category)
     _save(f"ch:{key}", ch.id)
     return ch

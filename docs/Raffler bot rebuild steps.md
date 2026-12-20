@@ -202,17 +202,27 @@ The runner:
    - `.py`: import it and call `up(conn)` inside `db.transaction()`, then save the version in the same transaction.
 4. Log `migration applied n=003 name=events ms=12` for each one, and `schema version=N` at the end.
 
-The migration files. Numbers 001–003 are needed now; 004–006 are written in Part B.
+The migration files. Numbers 001–004 are needed now; 005–006 are written in Part B.
 
 | File | What it does |
 | --- | --- |
 | `001_initial.sql` | Today's `SCHEMA` from `backend/database/db.py`, copied word for word (`CREATE TABLE IF NOT EXISTS ...`, including `wins_unique`, `wins_stock`, `wins_email`). Safe on the live file because nothing is recreated. |
 | `002_legacy.py` | The old `MIGRATIONS` list (`orders.order_msg_id`, `orders.queue_msg_id`, `orders.tracking`) and the version 1 `qty` conversion. It must be Python, because the live database already has these columns and `ALTER TABLE ADD COLUMN` fails if the column exists: check `PRAGMA table_info(orders)` first, like `db.init()` does today. |
 | `003_indexes_events.sql` | The five indexes from Phase 2 of the guide and the `events` table from "Logging and debugging". |
-| `004_queue_forum.sql` | Part B, Step 18: `ALTER TABLE orders ADD COLUMN queue_thread_id INTEGER;` |
-| `005_sellers.py` | Part B, Step 19: `sellers` table, `seller_id` on `wins` and `orders`, filled from `.env`. |
+| `004_in_hand.sql` | In-hand items (added during Part A): `products.kind`, `order_items.kind`, and `ship_address`, `shipped_at`, `parent_code` on `orders`. See "In-hand items" below. |
+| `005_queue_forum.sql` | Part B, Step 18: `ALTER TABLE orders ADD COLUMN queue_thread_id INTEGER;` |
+| `006_sellers.py` | Part B, Step 19: `sellers` table, `seller_id` on `wins` and `orders`, filled from `.env`. |
 
 Never edit a migration after it has run on the live server. Add a new one.
+
+### In-hand items
+
+Besides raffle wins, the store sells items you have on hand and ship yourself.
+
+- **Stock.** `/product add in_hand:True quantity:N` makes an in-hand product. Its price includes shipping. Each unit is a row in `wins` with no email, `source='inhand'` and an expiry of 2100-01-01, so holds, cancels, expiry and the per-person limit work exactly as for wins. `/import wins` skips rows that name an in-hand product.
+- **Checkout.** When the cart holds in-hand items, **Check out** first opens a shipping address form (filled in from the buyer's last order). The address is stored as JSON in `orders.ship_address` (`shared/address.py`) and is never logged or written to `events`.
+- **One checkout, one payment.** A cart can mix wins and in-hand items. When the mixed order is paid (`verify`, or at checkout if credit covers it), `orders.split_in_hand()` moves the in-hand items into their own **shipping order** (`parent_code` points back) and divides the money between the two. Each part then follows its own steps, and `cards.post_split_orders()` posts the new order's cards.
+- **Shipping order steps.** `paid` → staff **Mark shipped** (tracking number, action `ship`) → `shipped` → **Mark complete** → `complete`. Login and Target steps are refused on in-hand orders.
 
 ### 2.3 Models (`shared/db/models.py`)
 
@@ -781,7 +791,7 @@ Each step is its own branch, pull request, release and tag (`v2.1`, `v2.2`, `v2.
 
 ## Step 18: forum order queue (Phase 8)
 
-1. **Migration** `004_queue_forum.sql`: `ALTER TABLE orders ADD COLUMN queue_thread_id INTEGER;`
+1. **Migration** `005_queue_forum.sql`: `ALTER TABLE orders ADD COLUMN queue_thread_id INTEGER;`
 2. **Setup** (`staff/setup.py`): create `📋┃order-queue` as a forum with `guild.create_forum(name, category=..., overwrites=hidden_ow, available_tags=[ForumTag(name=...) ...])` and the six tags (`Verify payment`, `Send login`, `Waiting on buyer`, `Target cancelled`, `Refund`, `Done`). Save the forum as `ch:queue_forum` and each tag as `tag:verify`, `tag:login`, `tag:waiting`, `tag:tcancel`, `tag:refund`, `tag:done`. **Keep `ch:queue`** pointing at the old text channel, so old cards still refresh there. Rename the old channel to `📋┃order-queue-old`.
 3. **Status → tag map** in `shared/orders.py`:
 
@@ -814,7 +824,7 @@ Build in two releases, as the guide suggests.
 
 ### 19a: payment switching
 
-1. **Migration** `005_sellers.py`: create the `sellers` table from the guide. Insert `SELLER_1_*` and `SELLER_2_*` from `.env` (skip a seller with no name). Add `seller_id` to `wins` and `orders` (check `PRAGMA table_info` first) and set every existing row to the seller named in `DEFAULT_SELLER`. Save `seller:current` (id) and `seller:since` (now) in settings.
+1. **Migration** `006_sellers.py`: create the `sellers` table from the guide. Insert `SELLER_1_*` and `SELLER_2_*` from `.env` (skip a seller with no name). Add `seller_id` to `wins` and `orders` (check `PRAGMA table_info` first) and set every existing row to the seller named in `DEFAULT_SELLER`. Save `seller:current` (id) and `seller:since` (now) in settings.
 2. **Repo**: `sellers()`, `get_seller(id)`, `seller_by_name(name)`, `update_seller(id, **fields)`, `insert_seller(...)`.
 3. **Checkout** saves `seller_id = seller:current` on the order.
 4. **Order card**: the payment buttons and handle come from the order's seller, not `config.PAYMENT_METHODS`. Only methods with a handle get a button. The `paym:<code>:<method>` custom\_id doesn't change.

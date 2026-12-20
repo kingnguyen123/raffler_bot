@@ -1,14 +1,19 @@
 """Small builders shared by the logic tests. Times come from the `clock` fixture (1_800_000_000)."""
 from raffler.shared import db
 from raffler.shared.db import repo
+from raffler.shared.db.models import IN_HAND, IN_HAND_EXPIRES, RAFFLE
 
 T0 = 1_800_000_000
 BUYER = 42
 STAFF = 7
 
 
-def product(name="Box A", fee=1500, limit=3, wins=5, expires=T0 + 9000, emails=True) -> int:
-    pid = repo.insert_product(name, fee, limit, T0)
+def product(name="Box A", fee=1500, limit=3, wins=5, expires=T0 + 9000, emails=True, kind=RAFFLE) -> int:
+    pid = repo.insert_product(name, fee, limit, T0, kind=kind)
+    if kind == IN_HAND:  # units: no email, never expire
+        for _ in range(wins):
+            repo.insert_win(pid, None, IN_HAND_EXPIRES, "inhand", T0)
+        return pid
     for i in range(wins):
         repo.insert_win(pid, f"{name.replace(' ', '')}{i}@x.com" if emails else None, expires + i, "csv", T0)
     return pid
@@ -23,7 +28,7 @@ def order_in(status: str, pid: int, qty: int = 1, code: str = "SH-TEST0001", cre
     total = qty * fee
     with db.transaction():
         repo.insert_order(code, user, 1, status, total, credit_used, total - credit_used, T0, T0 + 7200)
-        repo.insert_order_item(code, pid, "Box A", fee, qty)
+        repo.insert_order_item(code, pid, repo.get_product(pid).name, fee, qty, repo.get_product(pid).kind)
         if win_status:
             repo.allocate(code, pid, qty, win_status, T0)
         repo.update_order(code, replacements=replacements, pay_method="venmo")

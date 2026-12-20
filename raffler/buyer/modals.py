@@ -1,15 +1,54 @@
-"""Buyer pop-up forms: search, "I've sent the payment" and the Target order number."""
+"""Buyer pop-up forms: search, shipping address, "I've sent the payment" and the Target order number."""
 import logging
 
 import discord
 
 from raffler import config, logging_setup
 from raffler.buyer import logic, views
-from raffler.shared import cards, perms, ui
+from raffler.shared import address, cards, perms, ui
 from raffler.shared.orders import NotAllowed
 from raffler.shared.util import money
 
 log = logging.getLogger("raffler.buyer")
+
+
+class AddressModal(discord.ui.Modal):
+    """Shipping address for in-hand items, asked at checkout. Filled in from the buyer's last order.
+
+    on_done(inter, ship_address_json) places the order. The address is never logged.
+    """
+
+    def __init__(self, last: str | None, on_done):
+        super().__init__(title="Shipping address")
+        self.on_done = on_done
+        a = address.unpack(last)
+        self.name = discord.ui.TextInput(label="Full name", default=a["name"] or None, max_length=80)
+        self.line1 = discord.ui.TextInput(label="Street address", default=a["line1"] or None, max_length=100)
+        self.line2 = discord.ui.TextInput(label="Apartment, suite, unit (optional)", default=a["line2"] or None,
+                                          required=False, max_length=60)
+        self.city = discord.ui.TextInput(label="City", default=a["city"] or None, max_length=60)
+        self.state_zip = discord.ui.TextInput(label="State and ZIP", default=a["state_zip"] or None,
+                                              placeholder="e.g. TX 75001", max_length=30)
+        for item in (self.name, self.line1, self.line2, self.city, self.state_zip):
+            self.add_item(item)
+
+    async def on_submit(self, inter: discord.Interaction):
+        logging_setup.interaction_id.set(str(inter.id))
+        log.info("modal address user=%s", inter.user.id)  # never the address itself
+        try:
+            packed = address.pack(self.name.value, self.line1.value, self.line2.value, self.city.value,
+                                  self.state_zip.value)
+        except ValueError as e:
+            return await ui.deny(inter, str(e))
+        await self.on_done(inter, packed)
+
+    async def on_error(self, inter: discord.Interaction, error: Exception):
+        if isinstance(error, NotAllowed):
+            try:
+                return await ui.deny(inter, str(error))
+            except discord.HTTPException:
+                return
+        await _modal_error(inter, error, "checkout")
 
 
 class SearchModal(discord.ui.Modal, title="Search the store"):
