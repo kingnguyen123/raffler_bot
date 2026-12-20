@@ -42,6 +42,8 @@ DEFAULT_LIMIT = 2
 MAX_REPLACEMENTS = 2
 # Drop Alerts role is pinged at most once per this many minutes.
 DROP_PING_COOLDOWN_MINUTES = 30
+# Staff get one reminder when an order waits this long for Verify payment or Send login / Ship (minutes).
+QUEUE_REMIND_MINUTES = 30
 
 # --- Payment (Part A: one set of handles, from seller 1) ---
 # Step 19 moves sellers into the database; until then buyers pay SELLER_1.

@@ -16,7 +16,7 @@ class LoginModal(discord.ui.Modal):
     def __init__(self, code: str):
         super().__init__(title=f"Send login · {code}")
         self.code = code
-        self.details = discord.ui.TextInput(label="Login details (add the passwords)",
+        self.details = discord.ui.TextInput(label="Login email(s)",
                                             style=discord.TextStyle.paragraph,
                                             default=logic.login_template(code), max_length=1500)
         self.add_item(self.details)
@@ -24,7 +24,7 @@ class LoginModal(discord.ui.Modal):
     async def on_submit(self, inter: discord.Interaction):
         logging_setup.interaction_id.set(str(inter.id))
         details = str(self.details.value).strip()
-        accounts = max(1, details.lower().count("password"))
+        accounts = max(1, details.count("@"))  # one email per account
         try:
             o = logic.send_login(inter.user.id, self.code, accounts).order
         except NotAllowed as e:

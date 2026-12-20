@@ -78,6 +78,39 @@ class FakeChannel:
     async def delete(self, reason=None):
         self.guild.channels.pop(self.id, None)
 
+    async def edit(self, **kw):
+        """Threads: archived, locked, applied_tags, pinned. Channels: name, topic, ..."""
+        for k, v in kw.items():
+            setattr(self, k, v)
+        self.edit_log = getattr(self, "edit_log", []) + [kw]
+        return self
+
+
+class FakeTag:
+    def __init__(self, name, emoji=None):
+        self.id, self.name, self.emoji = next(_ids), name, emoji
+
+
+class FakeForum(FakeChannel):
+    """A forum: create_thread makes a post (a thread plus its first message) with tags."""
+
+    def __init__(self, guild, name="forum", tags=()):
+        super().__init__(guild, name)
+        self.available_tags = [FakeTag(n, e) for n, e in tags]
+
+    def get_tag(self, tag_id):
+        return next((t for t in self.available_tags if t.id == tag_id), None)
+
+    async def create_thread(self, name, view=None, applied_tags=(), allowed_mentions=None, content=None, **kw):
+        t = FakeChannel(self.guild, name, is_thread=True)
+        t.applied_tags, t.locked, t.pinned = list(applied_tags), False, False
+        self.threads.append(t)
+        m = await t.send(content, view=view)
+
+        class _Made:
+            thread, message = t, m
+        return _Made()
+
 
 class FakeMember:
     def __init__(self, guild, uid, name="Buyer"):
@@ -92,6 +125,16 @@ class FakeGuild:
         self.channels: dict[int, FakeChannel] = {}
         self.members: dict[int, FakeMember] = {}
         self.roles = []
+        self.default_role = type("Everyone", (), {"id": gid, "mention": "@everyone"})()
+
+    @property
+    def forums(self):
+        return [c for c in self.channels.values() if isinstance(c, FakeForum)]
+
+    async def create_forum(self, name, category=None, overwrites=None, topic=None, reason=None, available_tags=()):
+        f = FakeForum(self, name, [(t.name, t.emoji) for t in available_tags])
+        f.topic, f.overwrites = topic, overwrites
+        return f
 
     def get_channel(self, cid):
         return self.channels.get(cid)

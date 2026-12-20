@@ -1,8 +1,8 @@
 """Staff screens: the queue card, the login card and the info posts. Read-only."""
 from raffler import config
-from raffler.shared import address, texts
+from raffler.shared import address, orders, texts, util
 from raffler.shared.db import repo
-from raffler.shared.db.models import IN_HAND, Order
+from raffler.shared.db.models import IN_HAND, OPEN_STATUSES, Order
 from raffler.shared.ui import (D, G, GREEN, ORANGE, P, S, SLATE, STATUS, TEAL, T, btn, card, items_text, jump, link,
                                mention_for, payment_name, row, screen, sep, ts)
 from raffler.shared.util import money
@@ -50,6 +50,49 @@ def staff_view(o: Order):
     goto = link("Order thread", jump(o.channel_id, o.order_msg_id), "↗️") if o.channel_id else None
     children.append(row(*acts, goto) if (acts or goto) else None)
     return screen(card(*children, color=color))
+
+
+def buyer_post_view(user_id: int, title: str):
+    """The first message of a buyer's post in #order-queue. Their order cards follow it."""
+    return screen(card(
+        T(f"## 👤 {title.split(' · ')[0]}\n<@{user_id}> · user id `{user_id}`"),
+        T("-# Every order from this buyer gets a staff card below. The post's tags show what their open orders "
+          "wait on."), color=SLATE))
+
+
+def queue_rows() -> list[tuple[Order, int, str]]:
+    """Open orders with a queue post, oldest wait first: [(order, since, tag key)]."""
+    return [(o, since, orders.queue_tag(o.status, orders.is_in_hand(o.code)))
+            for o, since in repo.queue_orders(OPEN_STATUSES) if o.queue_thread_id or o.queue_msg_id]
+
+
+def queue_summary_view():
+    """The pinned "Queue summary" post: how many orders wait under each tag, and the longest wait."""
+    rows = queue_rows()
+    lines = []
+    for key, name, emoji in orders.QUEUE_TAGS:
+        if key == "done":
+            continue
+        waits = [since for _, since, k in rows if k == key]
+        oldest = f" · oldest {ts(min(waits), 'R')}" if waits else ""
+        lines.append(f"{emoji} **{name}** · {len(waits)}{oldest}")
+    staff_waiting = sum(1 for o, _, _ in rows if o.status in orders.STAFF_ACTION_STATUSES)
+    return screen(card(
+        T(f"## 📊 Queue summary\n-# Updated {ts(util.now(), 'R')} · filter the posts by tag to see each step"),
+        sep(), T("\n".join(lines)), sep(),
+        T(f"**{staff_waiting}** order{'s' * (staff_waiting != 1)} waiting on staff."),
+        row(btn("Next order", "snext", G, "⏭️", disabled=staff_waiting == 0)), color=ORANGE))
+
+
+def queue_list_text() -> str:
+    """/queue: every open order, oldest wait first, with a link to its post."""
+    names = {key: (name, emoji) for key, name, emoji in orders.QUEUE_TAGS}
+    out = []
+    for o, since, key in queue_rows():
+        name, emoji = names[key]
+        where = jump(o.queue_thread_id, o.queue_msg_id) if o.queue_thread_id else jump(o.channel_id, o.order_msg_id)
+        out.append(f"{emoji} `{o.code}` · {name} · since {ts(since, 'R')} · [open]({where})")
+    return ("\n".join(out) or "No open orders. 🎉")[:1990]
 
 
 def login_view(o: Order, details: str, deadline: int):

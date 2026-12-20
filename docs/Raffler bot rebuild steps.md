@@ -791,6 +791,8 @@ Each step is its own branch, pull request, release and tag (`v2.1`, `v2.2`, `v2.
 
 ## Step 18: forum order queue (Phase 8)
 
+> **Built** (ahead of Step 17, on the test server). Differences from the plan below: a seventh tag, **Ship**, for paid in-hand orders; reminders are remembered per order *and* step (`remind:<code>:<status>`), so an order can be reminded once for Verify payment and once for Send login; the reminder delay is `QUEUE_REMIND_MINUTES` in `config.py`. If a server can't make forums, `/setup` keeps a text `#order-queue` instead. **One post per buyer, not per order:** the post is titled `display name · @username · user id` (so the forum search finds the buyer), starts with a buyer header, and holds a staff card for each of their orders. Its tags are the steps all their open orders wait on (most urgent first, at most 5); it is archived when none are open and reopened by their next order. The post is saved as `qpost:<user_id>` in settings.
+
 1. **Migration** `005_queue_forum.sql`: `ALTER TABLE orders ADD COLUMN queue_thread_id INTEGER;`
 2. **Setup** (`staff/setup.py`): create `📋┃order-queue` as a forum with `guild.create_forum(name, category=..., overwrites=hidden_ow, available_tags=[ForumTag(name=...) ...])` and the six tags (`Verify payment`, `Send login`, `Waiting on buyer`, `Target cancelled`, `Refund`, `Done`). Save the forum as `ch:queue_forum` and each tag as `tag:verify`, `tag:login`, `tag:waiting`, `tag:tcancel`, `tag:refund`, `tag:done`. **Keep `ch:queue`** pointing at the old text channel, so old cards still refresh there. Rename the old channel to `📋┃order-queue-old`.
 3. **Status → tag map** in `shared/orders.py`:

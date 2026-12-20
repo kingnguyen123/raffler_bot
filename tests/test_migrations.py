@@ -83,7 +83,7 @@ def test_failed_migration_changes_nothing(tmp_path, monkeypatch):
     c = db.connect(":memory:")
     with pytest.raises(migrate.MigrationError):
         migrate.run(c)
-    assert migrate.current_version(c) == 4
+    assert migrate.current_version(c) == 5
     assert c.execute("SELECT 1 FROM sqlite_master WHERE name='half_done'").fetchone() is None
     assert not c.in_transaction
 

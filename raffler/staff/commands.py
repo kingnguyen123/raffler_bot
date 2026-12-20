@@ -210,6 +210,12 @@ async def cmd_setup(inter: discord.Interaction):
     await inter.followup.send("✅ Server is set up. Give your helpers the **Staff** role.", ephemeral=True)
 
 
+@app_commands.command(name="queue", description="Staff: open orders, oldest wait first")
+async def cmd_queue(inter: discord.Interaction):
+    if await _staff_only(inter):
+        await inter.response.send_message(views.queue_list_text(), ephemeral=True)
+
+
 debug_group = app_commands.Group(name="debug", description="Staff: look into what happened")
 
 
@@ -285,7 +291,7 @@ async def cmd_cleanup_shops(inter: discord.Interaction):
          "by hand:\n" + "\n".join(lines))[:1990], ephemeral=True)
 
 
-COMMANDS = [product_group, import_group, debug_group, cmd_drop, cmd_credit, cmd_setup, cmd_sync,
+COMMANDS = [product_group, import_group, debug_group, cmd_drop, cmd_credit, cmd_setup, cmd_sync, cmd_queue,
             cmd_migrate_shops, cmd_cleanup_shops]
 
 

@@ -282,6 +282,20 @@ def user_holding(user_id: int, product_id: int) -> int:
                (user_id, product_id, *ACTIVE_STATUSES))["n"]
 
 
+def orders_in_queue_thread(thread_id: int) -> list[Order]:
+    """Every order whose staff card is in this queue post."""
+    return [Order.from_row(r) for r in _q("SELECT * FROM orders WHERE queue_thread_id=? ORDER BY created_at",
+                                          (thread_id,))]
+
+
+def queue_orders(statuses: Sequence[str]) -> list[tuple[Order, int]]:
+    """Orders in these statuses with the time they reached it, oldest wait first: [(order, since)]."""
+    rows = _q(f"""SELECT o.*, COALESCE((SELECT MAX(e.at) FROM events e WHERE e.order_code=o.code
+                                               AND e.to_status=o.status), o.created_at) AS since
+                  FROM orders o WHERE o.status IN ({_marks(statuses)}) ORDER BY since, o.code""", tuple(statuses))
+    return [(Order.from_row(r), r["since"]) for r in rows]
+
+
 def expired_holds(now: int) -> list[Order]:
     """Unpaid orders whose hold has run out."""
     rows = _q("SELECT * FROM orders WHERE status='awaiting_payment' AND hold_until<?", (now,))

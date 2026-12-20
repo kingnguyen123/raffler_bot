@@ -11,7 +11,7 @@ from raffler.shared.db import repo
 from raffler.shared.db.models import Order
 from raffler.shared.orders import NotAllowed, Result
 from raffler.shared.util import money
-from raffler.staff import logic, modals
+from raffler.staff import logic, modals, views
 
 log = logging.getLogger("raffler.staff")
 
@@ -133,6 +133,18 @@ async def h_sship(inter, args):
     await inter.response.send_modal(modals.ShipModal(o.code))
 
 
+async def h_snext(inter, args):
+    """The queue summary's Next button: the order that has waited longest for staff, shown privately."""
+    if not perms.is_staff(inter.user):
+        return await ui.deny(inter, "Staff only.")
+    waiting = repo.queue_orders(orders.STAFF_ACTION_STATUSES)
+    if not waiting:
+        return await ui.deny(inter, "Nothing is waiting on staff. 🎉")
+    o, since = waiting[0]
+    log.info("queue next order=%s by=%s", o.code, inter.user.id)
+    await inter.response.send_message(view=views.staff_view(o), ephemeral=True)
+
+
 # custom_id prefix → handler. Keep these names: buttons already posted on Discord use them.
 HANDLERS = {
     "sverify": h_sverify,
@@ -144,4 +156,5 @@ HANDLERS = {
     "srefunded": h_srefunded,
     "sdone": h_sdone,
     "sship": h_sship,
+    "snext": h_snext,
 }

@@ -37,8 +37,8 @@ def test_complete_refused_on_unpaid(conn, clock):
 def test_login_template(conn, clock):
     pid = product(wins=3)
     code = order_in("paid", pid, qty=2)
-    assert logic.login_template(code) == "Account 1: BoxA0@x.com\nPassword: \n\nAccount 2: BoxA1@x.com\nPassword: "
-    assert logic.login_template("SH-NONE") == "Email: \nPassword: "
+    assert logic.login_template(code) == "Account 1: BoxA0@x.com\nAccount 2: BoxA1@x.com"
+    assert logic.login_template("SH-NONE") == "Email: "
 
 
 def test_import_event_mapping(conn, clock):

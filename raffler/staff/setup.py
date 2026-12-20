@@ -4,13 +4,15 @@ import logging
 import discord
 
 from raffler import config
-from raffler.shared import cards, db, texts
+from raffler.shared import cards, db, orders, texts
 from raffler.shared.db import repo
 from raffler.shared.ui import G, ORANGE, P, btn
 from raffler.staff import views
 
 log = logging.getLogger("raffler.staff")
 CATEGORY_LIMIT = 50  # Discord's limit of channels in one category
+QUEUE_FORUM_NAME = "📋┃order-queue"
+OLD_QUEUE_NAME = "📋┃order-queue-old"
 
 
 async def get_or_create_role(guild: discord.Guild, name: str, **kwargs) -> discord.Role:
@@ -99,6 +101,9 @@ async def run_setup(guild: discord.Guild) -> None:
         ow = {"info": info_ow, "open": open_ow, "orders": orders_ow, "staff": hidden_ow}[kind]
         cat = await get_or_create_category(guild, cat_key, cat_name, ow)
         for ch_name, key, topic in channels:
+            if key == "queue":  # the order queue is a forum
+                await setup_queue_forum(guild, cat, staff, me, topic)
+                continue
             if kind in ("staff", "orders"):
                 ch_ow = ow
             elif kind == "info" or key in texts.READ_ONLY_IN_OPEN:
@@ -115,4 +120,54 @@ async def run_setup(guild: discord.Guild) -> None:
                              views.info_view("storefront", btn("Browse store", "browse_store", G, "🛍️")))
     await cards.post_or_edit("drops_intro", cards.channel_for("drops"), views.info_view("drops", alerts_btn))
     await cards.redraw_stock_if_dirty(force=True)
+    await cards.redraw_queue_summary_if_dirty(force=True)
     log.info("setup done guild=%s", guild.id)
+
+
+async def setup_queue_forum(guild, category, staff, me, topic) -> None:
+    """#order-queue as a forum with one tag per step. An old text queue is kept (renamed) for old cards."""
+    old = cards.channel_for("queue")
+    if isinstance(old, discord.TextChannel) and old.name != OLD_QUEUE_NAME:
+        await old.edit(name=OLD_QUEUE_NAME, topic="Order cards from before the forum – new orders are in the forum")
+        log.info("setup old queue renamed channel=%s", old.id)
+    ow = {
+        guild.default_role: discord.PermissionOverwrite(view_channel=False),
+        # staff talk inside posts; only the bot starts posts
+        staff: discord.PermissionOverwrite(view_channel=True, send_messages=False, send_messages_in_threads=True,
+                                           read_message_history=True, manage_threads=True),
+        me: discord.PermissionOverwrite(view_channel=True, send_messages=True, send_messages_in_threads=True,
+                                        create_public_threads=True, manage_threads=True, embed_links=True,
+                                        read_message_history=True, manage_channels=True, mention_everyone=True),
+    }
+    cid = repo.get_setting("ch:queue_forum")
+    forum = guild.get_channel(int(cid)) if cid else None
+    if forum is None:
+        forum = discord.utils.get(guild.forums, name=QUEUE_FORUM_NAME)
+    try:
+        if forum is None:
+            forum = await guild.create_forum(
+                QUEUE_FORUM_NAME, category=category, overwrites=ow, topic=topic, reason="Raffler setup",
+                available_tags=[discord.ForumTag(name=name, emoji=emoji) for _, name, emoji in orders.QUEUE_TAGS])
+            log.info("setup forum created channel=%s", forum.id)
+        else:
+            forum = await forum.edit(overwrites=ow, category=category, topic=topic) or forum
+        have = {t.name for t in forum.available_tags}
+        missing = [discord.ForumTag(name=name, emoji=emoji) for _, name, emoji in orders.QUEUE_TAGS if name not in have]
+        if missing:
+            forum = await forum.edit(available_tags=[*forum.available_tags, *missing]) or forum
+    except discord.Forbidden:
+        raise
+    except discord.HTTPException as e:  # e.g. this server can't have forums: keep a text queue instead
+        log.warning("setup forum failed status=%s err=%s, using a text channel", e.status, e.text)
+        if old is None:
+            await get_or_create_channel(guild, "queue", QUEUE_FORUM_NAME, category,
+                                        {k: v for k, v in ow.items() if k is not staff}
+                                        | {staff: discord.PermissionOverwrite(view_channel=True, send_messages=True)},
+                                        topic)
+        return
+    by_name = {t.name: t for t in forum.available_tags}
+    with db.transaction():
+        repo.set_setting("ch:queue_forum", forum.id)
+        for key, name, _ in orders.QUEUE_TAGS:
+            if name in by_name:
+                repo.set_setting(f"tag:{key}", by_name[name].id)

@@ -88,6 +88,31 @@ class NotAllowed(Exception):
     """The message is shown to the user as-is."""
 
 
+# The #order-queue forum: each order's post carries one tag for what it needs next.
+# (key, name, emoji). The key is saved as tag:<key> in settings by /setup.
+QUEUE_TAGS = [("verify", "Verify payment", "🔎"), ("login", "Send login", "🔑"), ("ship", "Ship", "📦"),
+              ("waiting", "Waiting on buyer", "⏳"), ("tcancel", f"{config.RETAILER} cancelled", "⚠️"),
+              ("refund", "Refund", "↩️"), ("done", "Done", "✅")]
+FINISHED_STATUSES = ("complete", "refunded", "credited", "cancelled", "expired")
+# Staff are pinged (role mention) only when the order waits on them.
+STAFF_ACTION_STATUSES = ("payment_sent", "paid", "refund_requested")
+
+
+def queue_tag(status: str, in_hand: bool = False) -> str:
+    """The forum tag key for an order in this status."""
+    if status == "payment_sent":
+        return "verify"
+    if status == "paid":
+        return "ship" if in_hand else "login"
+    if status == "target_cancelled":
+        return "tcancel"
+    if status == "refund_requested":
+        return "refund"
+    if status in FINISHED_STATUSES:
+        return "done"
+    return "waiting"  # awaiting_payment, login_sent, ordered, shipped
+
+
 def is_in_hand(code: str) -> bool:
     """True for an order of in-hand items only (no raffle wins)."""
     return repo.order_kinds(code) == {IN_HAND}

@@ -71,6 +71,8 @@ class RafflerBot(commands.Bot):
         cards.render_order_card = buyer_views.order_view
         cards.render_queue_card = staff_views.staff_view
         cards.render_stock_card = buyer_views.stock_view
+        cards.render_queue_summary = staff_views.queue_summary_view
+        cards.render_buyer_post = staff_views.buyer_post_view
         await self.load_extension("raffler.buyer.commands")
         await self.load_extension("raffler.staff.commands")
         self.handlers = {**buyer_buttons.HANDLERS, **staff_buttons.HANDLERS}
@@ -80,7 +82,8 @@ class RafflerBot(commands.Bot):
         if self.sync_on_start:
             synced = await self.tree.sync(guild=GUILD)
             log.info("commands synced guild=%s count=%d", config.GUILD_ID, len(synced))
-        stock.mark_dirty()  # draw the stock card once after start-up
+        stock.mark_dirty()  # draw the stock card and the queue summary once after start-up
+        stock.mark_dirty("queue_summary")
         housekeeping.start()
         redraw_loop.start()
 
@@ -134,6 +137,7 @@ async def housekeeping():
             await cards.refresh_cards(o)
             await cards.ping_buyer(o, "⌛ the hold ended before payment, so this order was cancelled and the wins "
                                       "went back on sale.")
+        await remind_staff(now)
         if _last_check["t"] and repo.wins_expired_between(_last_check["t"], now):
             stock.mark_dirty()
         _last_check["t"] = now
@@ -143,6 +147,23 @@ async def housekeeping():
         log.exception("housekeeping failed")
 
 
+async def remind_staff(now: int) -> None:
+    """One ping per order and step when it has waited too long for Verify payment or Send login / Ship."""
+    wait = config.QUEUE_REMIND_MINUTES * 60
+    for o, since in repo.queue_orders(("payment_sent", "paid")):
+        if now - since < wait:
+            break  # oldest first: the rest waited less
+        key = f"remind:{o.code}:{o.status}"
+        if repo.get_setting(key):
+            continue
+        with db.transaction():
+            repo.set_setting(key, now)  # saved first, so a restart never pings twice
+        todo = {"payment_sent": "please verify the payment"}.get(
+            o.status, "please ship it" if orders.is_in_hand(o.code) else "please send the login")
+        log.info("queue reminder order=%s status=%s waited_min=%d", o.code, o.status, (now - since) // 60)
+        await cards.ping_staff(o, f"⏰ waiting {(now - since) // 60} min – {todo}.")
+
+
 @tasks.loop(seconds=10)
 async def redraw_loop():
     try:
@@ -150,6 +171,11 @@ async def redraw_loop():
             log.info("stock card redrawn")
     except Exception:
         log.exception("stock redraw failed")
+    try:
+        if await cards.redraw_queue_summary_if_dirty():
+            log.debug("queue summary redrawn")
+    except Exception:
+        log.exception("queue summary redraw failed")
 
 
 @housekeeping.before_loop

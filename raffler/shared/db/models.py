@@ -98,6 +98,7 @@ class Order(_Model):
     ship_address: str | None    # JSON (see shared/address.py), orders with in-hand items
     shipped_at: int | None
     parent_code: str | None     # the mixed order this shipping order was split from
+    queue_thread_id: int | None # its post in the #order-queue forum (queue_msg_id is the post's first message)
 
 
 @dataclass(frozen=True)

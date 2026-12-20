@@ -27,10 +27,10 @@ def cancel(staff_id: int, code: str) -> Result:
 
 
 def login_template(code: str) -> str:
-    """The pre-filled login text: one 'Account n: email / Password:' block per sold win."""
+    """The pre-filled login text: one 'Account n: email' line per sold win. Only the email is sent."""
     wins = repo.order_wins(code, ("sold",))
-    text = "\n\n".join(f"Account {i}: {w.email or ''}\nPassword: " for i, w in enumerate(wins, 1))
-    return (text or "Email: \nPassword: ")[:1500]
+    text = "\n".join(f"Account {i}: {w.email or ''}" for i, w in enumerate(wins, 1))
+    return (text or "Email: ")[:1500]
 
 
 def send_login(staff_id: int, code: str, accounts: int) -> Result:
