@@ -826,6 +826,8 @@ Build in two releases, as the guide suggests.
 
 ### 19a: payment switching
 
+> **Built** (items 1–6). Commands are `/payment use`, `/payment edit` (type `none` to remove a handle) and `/payment list`; there is no separate `/seller` group yet. The switch button is a "💳 Payments go to" card under the pinned Queue summary, with one **Switch to …** button per other seller. The staff card shows **Pays to**. Item 7 (`/store status`) and all of 19b are **not built yet**.
+
 1. **Migration** `006_sellers.py`: create the `sellers` table from the guide. Insert `SELLER_1_*` and `SELLER_2_*` from `.env` (skip a seller with no name). Add `seller_id` to `wins` and `orders` (check `PRAGMA table_info` first) and set every existing row to the seller named in `DEFAULT_SELLER`. Save `seller:current` (id) and `seller:since` (now) in settings.
 2. **Repo**: `sellers()`, `get_seller(id)`, `seller_by_name(name)`, `update_seller(id, **fields)`, `insert_seller(...)`.
 3. **Checkout** saves `seller_id = seller:current` on the order.

@@ -34,7 +34,10 @@ def test_upgrade_old_database_keeps_data(tmp_path, with_columns):
 
     c = db.connect(path)
     assert migrate.run(c) == newest()
-    assert counts(c) == before
+    before_plus_sellers = {**before, "settings": before["settings"] + 2}  # seller:current and seller:since
+    assert counts(c) == before_plus_sellers
+    # orders from before sellers existed belong to the first seller
+    assert c.execute("SELECT COUNT(*) FROM orders WHERE seller_id IS NULL").fetchone()[0] == 0
     cols = {r[1] for r in c.execute("PRAGMA table_info(orders)")}
     assert {"order_msg_id", "queue_msg_id", "tracking"} <= cols
 
@@ -49,7 +52,7 @@ def test_upgrade_old_database_keeps_data(tmp_path, with_columns):
     schema = c.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall()
     assert migrate.run(c) == newest()
     assert c.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall() == schema
-    assert counts(c) == before
+    assert counts(c) == before_plus_sellers
     assert c.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
     c.close()
 
@@ -83,7 +86,7 @@ def test_failed_migration_changes_nothing(tmp_path, monkeypatch):
     c = db.connect(":memory:")
     with pytest.raises(migrate.MigrationError):
         migrate.run(c)
-    assert migrate.current_version(c) == 5
+    assert migrate.current_version(c) == 6
     assert c.execute("SELECT 1 FROM sqlite_master WHERE name='half_done'").fetchone() is None
     assert not c.in_transaction
 

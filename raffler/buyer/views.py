@@ -2,7 +2,7 @@
 import discord
 
 from raffler import config
-from raffler.shared import address, mail_codes, orders, stock, texts
+from raffler.shared import address, mail_codes, orders, sellers, stock, texts
 from raffler.shared.db import repo
 from raffler.shared.db.models import IN_HAND, LiveProduct, Order
 from raffler.shared.ui import (CART_ROWS, D, G, GREEN, ORANGE, P, PAGE_SIZE, S, SLATE, STATUS, TEAL, T, btn, card,
@@ -196,20 +196,21 @@ def order_view(o: Order):
         children.append(T(f"-# 📦 Shipping part of order `{o.parent_code}` – paid together"))
     children.append(sep())
     rows_ = []
+    methods = sellers.methods_for_order(o)  # the order's own seller: a later switch doesn't change it
     if s == "awaiting_payment" and not o.pay_method:
         later = f" You'll pay {config.RETAILER} retail later, after you get the login." if has_wins else ""
         children.append(T(f"### Step 2 · Pick how to pay\n⏳ Your items are held until {ts(o.hold_until, 't')} "
                           f"({ts(o.hold_until, 'R')}).{later}"))
-        rows_.append(row(*[btn(name, f"paym:{c}:{key}", P) for key, (name, _) in config.PAYMENT_METHODS.items()]))
+        rows_.append(row(*[btn(name, f"paym:{c}:{key}", P) for key, (name, _) in methods.items()]))
         rows_.append(row(btn("Cancel order", f"ordcancel:{c}", D)))
     elif s == "awaiting_payment":
-        name, handle = config.PAYMENT_METHODS.get(o.pay_method, (o.pay_method, "ask staff"))
+        name, handle = methods.get(o.pay_method, (sellers.method_name(o.pay_method), "ask staff"))
         children.append(T(f"### Step 2 · Send {'the payment' if IN_HAND in kinds else 'the win fee'}\n# {money(o.due_cents)}\nto **{name}**\n```\n{handle}\n```\n"
                           f"-# Put `{c}` in the note · ⏳ hold ends {ts(o.hold_until, 'R')}"))
         rows_.append(row(btn("I've sent the payment", f"sent:{c}", G, "✅"), btn("Change method", f"chg:{c}", S)))
         rows_.append(row(btn("Cancel order", f"ordcancel:{c}", D)))
     elif s == "payment_sent":
-        children.append(T(f"### 🔎 Checking your payment\nStaff are matching your {config.PAYMENT_METHODS.get(o.pay_method, ('payment',))[0]} "
+        children.append(T(f"### 🔎 Checking your payment\nStaff are matching your {sellers.method_name(o.pay_method)} "
                           f"payment from **{o.paid_from}**. Usually within the hour – you'll be pinged."))
     elif s == "paid" and in_hand:
         children.append(T("### ✅ Payment verified\nWe're packing your items – you'll get the tracking number here."))

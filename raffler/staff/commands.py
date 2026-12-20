@@ -210,6 +210,42 @@ async def cmd_setup(inter: discord.Interaction):
     await inter.followup.send("✅ Server is set up. Give your helpers the **Staff** role.", ephemeral=True)
 
 
+# ═════════════════════════ /payment ═════════════════════════
+
+payment_group = app_commands.Group(name="payment", description="Staff: who buyers pay")
+
+
+async def seller_autocomplete(inter: discord.Interaction, current: str):
+    return [app_commands.Choice(name=s.name, value=s.id) for s in repo.sellers()
+            if current.lower() in s.name.lower()][:25]
+
+
+@payment_group.command(name="use", description="New orders pay this seller (orders already placed don't change)")
+@app_commands.autocomplete(seller=seller_autocomplete)
+async def payment_use(inter: discord.Interaction, seller: int):
+    if await _staff_only(inter):
+        s = logic.use_seller(inter.user.id, seller)
+        await inter.response.send_message(f"🔁 New orders now pay **{s.name}**. Orders already placed keep their "
+                                          f"seller.", ephemeral=True)
+
+
+@payment_group.command(name="edit", description="Change a seller's payment handles (type none to remove one)")
+@app_commands.autocomplete(seller=seller_autocomplete)
+@app_commands.describe(paypal="e.g. @name", venmo="e.g. @name", zelle="email or phone", cashapp="e.g. $name")
+async def payment_edit(inter: discord.Interaction, seller: int, paypal: str | None = None, venmo: str | None = None,
+                       zelle: str | None = None, cashapp: str | None = None):
+    if await _staff_only(inter):
+        s = logic.edit_seller(inter.user.id, seller, paypal=paypal, venmo=venmo, zelle=zelle, cashapp=cashapp)
+        await inter.response.send_message(f"Saved **{s.name}**. New orders use the new handles.\n\n"
+                                          + views.sellers_text(), ephemeral=True)
+
+
+@payment_group.command(name="list", description="Every seller's handles, and who gets paid now")
+async def payment_list(inter: discord.Interaction):
+    if await _staff_only(inter):
+        await inter.response.send_message(views.sellers_text(), ephemeral=True)
+
+
 @app_commands.command(name="queue", description="Staff: open orders, oldest wait first")
 async def cmd_queue(inter: discord.Interaction):
     if await _staff_only(inter):
@@ -291,7 +327,8 @@ async def cmd_cleanup_shops(inter: discord.Interaction):
          "by hand:\n" + "\n".join(lines))[:1990], ephemeral=True)
 
 
-COMMANDS = [product_group, import_group, debug_group, cmd_drop, cmd_credit, cmd_setup, cmd_sync, cmd_queue,
+COMMANDS = [product_group, import_group, debug_group, payment_group, cmd_drop, cmd_credit, cmd_setup, cmd_sync,
+            cmd_queue,
             cmd_migrate_shops, cmd_cleanup_shops]
 
 

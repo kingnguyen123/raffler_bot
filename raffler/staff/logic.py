@@ -1,8 +1,9 @@
 """Every staff rule, with no Discord import. The buttons and commands call one function each."""
+import dataclasses
 import logging
 
 from raffler import config
-from raffler.shared import db, orders, stock, util
+from raffler.shared import db, orders, sellers, stock, util
 from raffler.shared.db import repo
 from raffler.shared.db.models import IN_HAND, IN_HAND_EXPIRES, RAFFLE
 from raffler.shared.orders import NotAllowed, Result
@@ -202,3 +203,49 @@ def give_credit(staff_id: int, user_id: int, amount: str) -> int:
         balance = repo.add_credit(user_id, cents)
         repo.add_event(staff_id, None, "credit_add", data={"user": user_id, "cents": cents, "balance": balance})
     return balance
+
+
+# ═════════════════════════ sellers: who gets paid ═════════════════════════
+
+def use_seller(staff_id: int, seller_id: int) -> "sellers.Seller":
+    """New orders pay this seller from now on. Orders already placed keep their seller."""
+    seller = repo.get_seller(seller_id)
+    if seller is None or not seller.active:
+        raise NotAllowed("Seller not found.")
+    if not sellers.handles(seller):
+        raise NotAllowed(f"**{seller.name}** has no payment handles yet. Add one with /payment edit first.")
+    before = sellers.current()
+    if before is not None and before.id == seller.id:
+        raise NotAllowed(f"Payments already go to **{seller.name}**.")
+    with db.transaction():
+        repo.set_setting("seller:current", seller.id)
+        repo.set_setting("seller:since", util.now())
+        repo.add_event(staff_id, None, "payment_switch",
+                       data={"from": before.name if before else None, "to": seller.name})
+    log.info("payment switch from=%s to=%s by=%s", before.name if before else None, seller.name, staff_id)
+    stock.mark_dirty("queue_summary")
+    return seller
+
+
+def edit_seller(staff_id: int, seller_id: int, **changes: str | None) -> "sellers.Seller":
+    """Change payment handles. Type "none" to remove a method. Takes effect for new orders right away."""
+    seller = repo.get_seller(seller_id)
+    if seller is None:
+        raise NotAllowed("Seller not found.")
+    fields = {}
+    for key, value in changes.items():
+        if key not in sellers.METHODS or value is None:
+            continue
+        value = value.strip()
+        fields[key] = None if value.lower() in ("", "none", "-") else value[:80]
+    if not fields:
+        raise NotAllowed("Nothing to change. Fill in at least one of paypal, venmo, zelle or cashapp.")
+    after = dataclasses.replace(seller, **fields)
+    if not sellers.handles(after):
+        raise NotAllowed("A seller needs at least one payment method.")
+    with db.transaction():
+        repo.update_seller(seller.id, **fields)
+        repo.add_event(staff_id, None, "seller_edit", data={"seller": seller.name, **fields})
+    log.info("seller edit seller=%s fields=%s by=%s", seller.name, fields, staff_id)
+    stock.mark_dirty("queue_summary")
+    return repo.get_seller(seller.id)

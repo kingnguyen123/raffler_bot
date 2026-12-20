@@ -5,7 +5,7 @@ import discord
 
 from raffler import config, logging_setup
 from raffler.buyer import logic, views
-from raffler.shared import address, cards, perms, ui
+from raffler.shared import address, cards, perms, sellers, ui
 from raffler.shared.orders import NotAllowed
 from raffler.shared.util import money
 
@@ -64,7 +64,7 @@ class SearchModal(discord.ui.Modal, title="Search the store"):
 
 class PaidFromModal(discord.ui.Modal):
     def __init__(self, code: str, method: str):
-        name = config.PAYMENT_METHODS[method][0]
+        name = sellers.method_name(method)
         super().__init__(title=f"Paid with {name}")
         self.code = code
         self.paid_from = discord.ui.TextInput(label="Name or account you paid from",

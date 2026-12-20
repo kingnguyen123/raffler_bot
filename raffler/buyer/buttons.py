@@ -10,7 +10,7 @@ import discord
 
 from raffler import config
 from raffler.buyer import logic, modals, views
-from raffler.shared import cards, db, mail_codes, orders, perms, threads, ui, util
+from raffler.shared import cards, db, mail_codes, orders, perms, sellers, threads, ui, util
 from raffler.shared.db import repo
 from raffler.shared.ui import ts
 from raffler.shared.util import mask_email, money
@@ -151,7 +151,7 @@ async def h_chg(inter, args):
 
 async def h_sent(inter, args):
     o = logic.owns(inter.user.id, args[0], perms.is_staff(inter.user))
-    if o.status != "awaiting_payment" or not o.pay_method or o.pay_method not in config.PAYMENT_METHODS:
+    if o.status != "awaiting_payment" or not o.pay_method or o.pay_method not in sellers.methods_for_order(o):
         return await cards.after_change(inter, o)
     await inter.response.send_modal(modals.PaidFromModal(o.code, o.pay_method))
 

@@ -1,6 +1,6 @@
 """Staff screens: the queue card, the login card and the info posts. Read-only."""
 from raffler import config
-from raffler.shared import address, mail_codes, orders, texts, util
+from raffler.shared import address, mail_codes, orders, sellers, texts, util
 from raffler.shared.db import repo
 from raffler.shared.db.models import IN_HAND, OPEN_STATUSES, Order
 from raffler.shared.ui import (D, G, GREEN, ORANGE, P, S, SLATE, STATUS, TEAL, T, btn, card, items_text, jump, link,
@@ -19,6 +19,7 @@ def staff_view(o: Order):
                            for w in accts[:10]) or "—"
     info = (f"Buyer <@{o.user_id}> · {money(o.due_cents)}"
             + (f" (+{money(o.credit_used)} credit)" if o.credit_used else "")
+            + (f"\nPays to **{seller.name}**" if (seller := repo.get_seller(o.seller_id)) else "")
             + (f"\nPaid with **{payment_name(o.pay_method)}** from **{o.paid_from}**" if o.paid_from else "")
             + ("" if in_hand else f"\nReplacements {o.replacements}/{config.MAX_REPLACEMENTS}")
             + (f" · {config.RETAILER} order **{o.target_order}**" if o.target_order else "")
@@ -81,7 +82,35 @@ def queue_summary_view():
         T(f"## 📊 Queue summary\n-# Updated {ts(util.now(), 'R')} · filter the posts by tag to see each step"),
         sep(), T("\n".join(lines)), sep(),
         T(f"**{staff_waiting}** order{'s' * (staff_waiting != 1)} waiting on staff."),
-        row(btn("Next order", "snext", G, "⏭️", disabled=staff_waiting == 0)), color=ORANGE))
+        row(btn("Next order", "snext", G, "⏭️", disabled=staff_waiting == 0)), color=ORANGE),
+        payment_card())
+
+
+def payment_card():
+    """Who new orders pay, with a button to switch to each other seller."""
+    now_paying = sellers.current()
+    if now_paying is None:
+        return None
+    n, cents = repo.sales_since(now_paying.id, sellers.since())
+    handles = " · ".join(f"{name} `{h}`" for name, h in sellers.handles(now_paying).values())
+    others = [s for s in repo.sellers() if s.id != now_paying.id]
+    return card(
+        T(f"### 💳 Payments go to: {now_paying.name}\n{handles}\n"
+          f"-# Since {ts(sellers.since(), 'f')} · {n} order{'s' * (n != 1)} · {util.money(cents)} · "
+          f"orders already placed keep their seller"),
+        row(*[btn(f"Switch to {s.name}", f"spayswitch:{s.id}", S, "🔁") for s in others[:5]]) if others else None,
+        color=TEAL)
+
+
+def sellers_text() -> str:
+    """/payment list"""
+    cur = sellers.current()
+    out = []
+    for s in repo.sellers(active_only=False):
+        handles = " · ".join(f"{name} `{h}`" for name, h in sellers.handles(s).values()) or "no handles"
+        mark = " · ✅ **getting paid now**" if cur and s.id == cur.id else ""
+        out.append(f"**{s.name}**{mark}\n{handles}")
+    return "\n\n".join(out) or "No sellers."
 
 
 def queue_list_text() -> str:

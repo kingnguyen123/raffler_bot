@@ -122,7 +122,8 @@ def when_text(kind: str, next_exp: int | None) -> str:
 
 
 def payment_name(key: str | None) -> str:
-    return config.PAYMENT_METHODS.get(key, (key or "payment",))[0]
+    from raffler.shared import sellers  # sellers -> repo; imported here to keep ui's imports light
+    return sellers.method_name(key)
 
 
 # ═════════════════════════ answering ═════════════════════════

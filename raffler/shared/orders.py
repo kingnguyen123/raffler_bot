@@ -303,7 +303,7 @@ def split_in_hand(o: Order) -> tuple[str, dict] | None:
     repo.insert_order(code, o.user_id, o.channel_id, str(S.PAID), ship_total, ship_credit, ship_due,
                       o.created_at, o.hold_until)
     repo.update_order(code, pay_method=o.pay_method, paid_from=o.paid_from, ship_address=o.ship_address,
-                      parent_code=o.code)
+                      parent_code=o.code, seller_id=o.seller_id)
     repo.move_items(o.code, code, IN_HAND)
     repo.add_event(None, code, "split", None, str(S.PAID), {"from": o.code, "total": ship_total})
     repo.add_event(None, o.code, "split", o.status, o.status, {"to": code, "total": ship_total})
@@ -330,6 +330,9 @@ def create_order(user_id: int, channel_id: int | None, lines: Sequence[CartLine]
     with db.transaction():
         repo.insert_order(code, user_id, channel_id, str(status), total, credit, due, now,
                           now + config.HOLD_MINUTES * 60)
+        seller = repo.get_setting("seller:current")
+        if seller:  # new orders pay whoever is current now; a later switch doesn't change this order
+            repo.update_order(code, seller_id=int(seller))
         for line in lines:
             got = repo.allocate(code, line.product_id, line.qty, "reserved" if due > 0 else "sold", now)
             if got < line.qty:

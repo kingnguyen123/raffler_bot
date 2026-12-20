@@ -99,6 +99,19 @@ class Order(_Model):
     shipped_at: int | None
     parent_code: str | None     # the mixed order this shipping order was split from
     queue_thread_id: int | None # its post in the #order-queue forum (queue_msg_id is the post's first message)
+    seller_id: int | None       # who the buyer pays (saved at checkout; a later switch doesn't change it)
+
+
+@dataclass(frozen=True)
+class Seller(_Model):
+    id: int
+    name: str
+    paypal: str | None
+    venmo: str | None
+    zelle: str | None
+    cashapp: str | None
+    active: int
+    created_at: int
 
 
 @dataclass(frozen=True)

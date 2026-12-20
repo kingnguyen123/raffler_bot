@@ -2,7 +2,7 @@
 import logging
 
 from raffler import config
-from raffler.shared import db, orders, stock, util
+from raffler.shared import db, orders, sellers, stock, util
 from raffler.shared.db import repo
 from raffler.shared.db.models import IN_HAND, Order
 from raffler.shared.orders import NotAllowed, S
@@ -111,7 +111,7 @@ def owns(uid: int, code: str, is_staff: bool = False) -> Order:
 def choose_pay_method(uid: int, code: str, method: str) -> Order:
     """Not a status change, but kept in the order's history."""
     o = repo.get_order(code)
-    if o.status == S.AWAITING and method in config.PAYMENT_METHODS:
+    if o.status == S.AWAITING and method in sellers.methods_for_order(o):
         with db.transaction():
             repo.update_order(o.code, pay_method=method)
             repo.add_event(uid, o.code, "pay_method", o.status, o.status, {"method": method})

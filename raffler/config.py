@@ -45,8 +45,10 @@ DROP_PING_COOLDOWN_MINUTES = 30
 # Staff get one reminder when an order waits this long for Verify payment or Send login / Ship (minutes).
 QUEUE_REMIND_MINUTES = 30
 
-# --- Payment (Part A: one set of handles, from seller 1) ---
-# Step 19 moves sellers into the database; until then buyers pay SELLER_1.
+# --- Payment ---
+# Sellers live in the database (sellers table). The SELLER_* lines in .env only fill it the first
+# time the bot starts with Step 19; after that, change handles with /payment edit and switch who
+# gets paid with /payment use (or the button on the queue summary) – no restart needed.
 # key: (display name, where to send). A blank handle hides that method.
 _SELLER_1_HANDLES = {
     "paypal": ("PayPal", os.environ.get("SELLER_1_PAYPAL", "@KietNguyenX")),
@@ -55,6 +57,21 @@ _SELLER_1_HANDLES = {
     "cashapp": ("Cash App", os.environ.get("SELLER_1_CASHAPP", "$KietNguyen05")),
 }
 PAYMENT_METHODS = {key: (name, handle.strip()) for key, (name, handle) in _SELLER_1_HANDLES.items() if handle.strip()}
+
+
+def _seller_from_env(n: int, defaults: dict[str, str] | None = None) -> tuple[str, dict[str, str]] | None:
+    name = os.environ.get(f"SELLER_{n}_NAME", "").strip() or (f"Seller {n}" if defaults else "")
+    if not name:
+        return None
+    keys = ("paypal", "venmo", "zelle", "cashapp")
+    return name, {k: os.environ.get(f"SELLER_{n}_{k.upper()}", (defaults or {}).get(k, "")).strip() for k in keys}
+
+
+# [(name, {method: handle})] – read once by migration 006 to create the sellers.
+SELLERS_FROM_ENV = [s for s in (_seller_from_env(1, {k: h for k, (_, h) in _SELLER_1_HANDLES.items()}),
+                                _seller_from_env(2)) if s]
+# Who gets paid when the sellers are first created.
+DEFAULT_SELLER = os.environ.get("DEFAULT_SELLER", "").strip()
 
 # --- Target sign-in codes (Step 20) ---
 # The Gmail that Hide My Email forwards to. Codes are matched by subject and the To address,

@@ -57,7 +57,7 @@ def test_prefixes_are_all_kept():
     old = {"nav", "browse", "clearf", "add", "cinc", "cdec", "crem", "cartempty", "checkout", "paym", "pay", "chg",
            "sent", "ordcancel", "placed", "repl", "refund", "order", "ordref", "browse_store", "alerts", "sverify",
            "sreject", "scancel", "slogin", "stcancel", "sbuyerfail", "srefunded", "sdone"}
-    new = {"sship", "snext", "code"}  # Mark shipped · queue summary: Next order · Get sign-in code
+    new = {"sship", "snext", "code", "spayswitch"}  # Mark shipped · Next order · Get sign-in code · Switch payments
     assert set(bb.HANDLERS) | set(sb.HANDLERS) == old | new
     assert not set(bb.HANDLERS) & set(sb.HANDLERS)
 

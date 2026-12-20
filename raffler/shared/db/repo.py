@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 
 from raffler.shared import db, util
 from raffler.shared.db.models import (ACTIVE_STATUSES, OPEN_STATUSES, CartLine, Event, LiveProduct, Order,
-                                      RAFFLE, OrderItem, Product, ProductSummary, Win)
+                                      RAFFLE, OrderItem, Product, ProductSummary, Seller, Win)
 
 log = logging.getLogger("raffler.db")
 
@@ -294,6 +294,35 @@ def queue_orders(statuses: Sequence[str]) -> list[tuple[Order, int]]:
                                                AND e.to_status=o.status), o.created_at) AS since
                   FROM orders o WHERE o.status IN ({_marks(statuses)}) ORDER BY since, o.code""", tuple(statuses))
     return [(Order.from_row(r), r["since"]) for r in rows]
+
+
+# ═════════════════════════ sellers ═════════════════════════
+
+def sellers(active_only: bool = True) -> list[Seller]:
+    sql = "SELECT * FROM sellers" + (" WHERE active=1" if active_only else "") + " ORDER BY id"
+    return [Seller.from_row(r) for r in _q(sql)]
+
+
+def get_seller(seller_id: int | None) -> Seller | None:
+    row = _q1("SELECT * FROM sellers WHERE id=?", (seller_id,)) if seller_id else None
+    return Seller.from_row(row) if row else None
+
+
+def seller_by_name(name: str) -> Seller | None:
+    row = _q1("SELECT * FROM sellers WHERE lower(name)=lower(?)", (name.strip(),))
+    return Seller.from_row(row) if row else None
+
+
+def update_seller(seller_id: int, **fields) -> None:
+    if fields:
+        _ex(f"UPDATE sellers SET {_set_clause(Seller, fields, 'id')} WHERE id=?", (*fields.values(), seller_id))
+
+
+def sales_since(seller_id: int, since: int) -> tuple[int, int]:
+    """(orders, fees in cents) placed for this seller since a time, not counting expired or cancelled."""
+    row = _q1("SELECT COUNT(*) AS n, COALESCE(SUM(total_cents),0) AS cents FROM orders WHERE seller_id=? "
+              "AND created_at>=? AND status NOT IN ('expired','cancelled')", (seller_id, since))
+    return row["n"], row["cents"]
 
 
 def count_status(status: str) -> int:

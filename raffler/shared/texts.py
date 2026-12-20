@@ -36,7 +36,8 @@ def _embed(title, body):
 
 
 def payment_names():
-    names = [v[0] for v in config.PAYMENT_METHODS.values()]
+    from raffler.shared import sellers  # the current seller's methods
+    names = [v[0] for v in sellers.handles(sellers.current()).values()] or ["PayPal"]
     return ", ".join(names[:-1]) + " or " + names[-1]
 
 

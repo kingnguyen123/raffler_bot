@@ -145,6 +145,16 @@ async def h_snext(inter, args):
     await inter.response.send_message(view=views.staff_view(o), ephemeral=True)
 
 
+async def h_spayswitch(inter, args):
+    """Switch payments to another seller from the queue summary."""
+    if not perms.is_staff(inter.user):
+        return await ui.deny(inter, "Staff only.")
+    seller = logic.use_seller(inter.user.id, int(args[0]) if args and args[0].isdigit() else 0)
+    await ui.show(inter, views.queue_summary_view())  # redraw the summary right away
+    await inter.followup.send(f"🔁 New orders now pay **{seller.name}**. Orders already placed keep their seller.",
+                              ephemeral=True)
+
+
 # custom_id prefix → handler. Keep these names: buttons already posted on Discord use them.
 HANDLERS = {
     "sverify": h_sverify,
@@ -157,4 +167,5 @@ HANDLERS = {
     "sdone": h_sdone,
     "sship": h_sship,
     "snext": h_snext,
+    "spayswitch": h_spayswitch,
 }
