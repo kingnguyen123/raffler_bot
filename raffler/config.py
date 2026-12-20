@@ -37,7 +37,7 @@ HOLD_MINUTES = 600
 # How long a buyer has to check out on Target after getting the login (minutes).
 LOGIN_WINDOW_MINUTES = 120
 # Default per-person limit for new products.
-DEFAULT_LIMIT = 2
+DEFAULT_LIMIT = 3
 # Replacement accounts per order when Target cancels (then refund).
 MAX_REPLACEMENTS = 2
 # Drop Alerts role is pinged at most once per this many minutes.
@@ -56,11 +56,14 @@ _SELLER_1_HANDLES = {
 }
 PAYMENT_METHODS = {key: (name, handle.strip()) for key, (name, handle) in _SELLER_1_HANDLES.items() if handle.strip()}
 
-# --- Gmail sign-in codes (Step 20, unused until then) ---
+# --- Target sign-in codes (Step 20) ---
+# The Gmail that Hide My Email forwards to. Codes are matched by subject and the To address,
+# because Hide My Email rewrites the sender for every account. Blank = the feature is off.
 MAIL_IMAP_HOST = os.environ.get("MAIL_IMAP_HOST", "imap.gmail.com")
-MAIL_USER = os.environ.get("MAIL_USER", "")
-MAIL_APP_PASSWORD = os.environ.get("MAIL_APP_PASSWORD", "")
-CODE_SENDER = os.environ.get("CODE_SENDER", "")
+MAIL_USER = os.environ.get("MAIL_USER", "").strip()
+MAIL_APP_PASSWORD = os.environ.get("MAIL_APP_PASSWORD", "").replace(" ", "")
+# No code this many minutes after "Get sign-in code"? The buyer is told to tap Resend code on Target.
+CODE_WAIT_MINUTES = 3
 CODE_REGEX = os.environ.get("CODE_REGEX", r"\b(\d{6})\b")
 CODE_MAX_AGE_MINUTES = _int("CODE_MAX_AGE_MINUTES", 15)
 

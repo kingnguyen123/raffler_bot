@@ -2,7 +2,7 @@
 import discord
 
 from raffler import config
-from raffler.shared import address, orders, stock, texts
+from raffler.shared import address, mail_codes, orders, stock, texts
 from raffler.shared.db import repo
 from raffler.shared.db.models import IN_HAND, LiveProduct, Order
 from raffler.shared.ui import (CART_ROWS, D, G, GREEN, ORANGE, P, PAGE_SIZE, S, SLATE, STATUS, TEAL, T, btn, card,
@@ -219,7 +219,8 @@ def order_view(o: Order):
         dl = f" by **{ts(o.login_deadline)}** ({ts(o.login_deadline, 'R')})" if o.login_deadline else ""
         children.append(T(f"### 🔑 Your turn – check out on {config.RETAILER}{dl}\nUse your own card and address. "
                           f"Then remove them from the account and tap the button below."))
-        rows_.append(row(btn(f"I placed my {config.RETAILER} order", f"placed:{c}", G, "📦")))
+        rows_.append(row(btn(f"I placed my {config.RETAILER} order", f"placed:{c}", G, "📦"),
+                         btn("Get sign-in code", f"code:{c}", P, "🔑") if mail_codes.watcher else None))
     elif s == "ordered":
         children.append(T(f"### 📦 Ordered\n{config.RETAILER} order **{o.target_order or '—'}**. "
                           f"We'll update this card when it ships. If {config.RETAILER} cancels, tell us here."))

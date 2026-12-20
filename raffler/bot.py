@@ -2,6 +2,7 @@
 
 Run with:  python -m raffler          (add --sync the first time, or after adding/renaming a command)
 """
+import asyncio
 import contextlib
 import logging
 import time
@@ -12,7 +13,7 @@ from discord.ext import commands, tasks
 
 from raffler import config, logging_setup
 from raffler.buyer import buttons as buyer_buttons, views as buyer_views
-from raffler.shared import cards, db, orders, runtime, stock, ui, util
+from raffler.shared import cards, db, mail_codes, orders, runtime, stock, ui, util
 from raffler.shared.db import migrate, repo
 from raffler.staff import buttons as staff_buttons, views as staff_views
 
@@ -86,6 +87,12 @@ class RafflerBot(commands.Bot):
         stock.mark_dirty("queue_summary")
         housekeeping.start()
         redraw_loop.start()
+        if config.MAIL_USER and config.MAIL_APP_PASSWORD:
+            mail_codes.watcher = mail_codes.Watcher(config.MAIL_IMAP_HOST, config.MAIL_USER, config.MAIL_APP_PASSWORD)
+            mail_loop.start()
+            log.info("sign-in codes on inbox=%s", util.mask_email(config.MAIL_USER))
+        else:
+            log.info("sign-in codes off (MAIL_USER / MAIL_APP_PASSWORD not set)")
 
     async def on_ready(self) -> None:  # runs again after every reconnect: never sync here
         log.info("ready user=%s guild=%s", self.user, config.GUILD_ID)
@@ -178,8 +185,28 @@ async def redraw_loop():
         log.exception("queue summary redraw failed")
 
 
+_mail_failures = {"n": 0}
+
+
+@tasks.loop(seconds=5)
+async def mail_loop():
+    """Check the code inbox every few seconds, but only while some buyer is checking out."""
+    if mail_codes.watcher is None or not repo.count_status("login_sent"):
+        return
+    try:
+        await asyncio.wait_for(mail_codes.watcher.check_now(), timeout=30)
+        if _mail_failures["n"]:
+            log.info("mail check ok again after failures=%d", _mail_failures["n"])
+        _mail_failures["n"] = 0
+    except Exception as e:
+        _mail_failures["n"] += 1
+        if _mail_failures["n"] in (1, 10) or _mail_failures["n"] % 120 == 0:  # don't fill the log every 5 s
+            log.warning("mail check failed failures=%d err=%r", _mail_failures["n"], e)
+
+
 @housekeeping.before_loop
 @redraw_loop.before_loop
+@mail_loop.before_loop
 async def _wait_until_ready():
     await runtime.client.wait_until_ready()
 

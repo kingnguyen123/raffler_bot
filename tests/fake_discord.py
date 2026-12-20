@@ -203,8 +203,20 @@ class FakeFollowup:
     def __init__(self, inter):
         self.inter = inter
 
-    async def send(self, content=None, view=None, ephemeral=False, **kw):
+    async def send(self, content=None, view=None, ephemeral=False, wait=False, **kw):
         self.inter.answers.append(("followup", {"content": content, "view": view, "ephemeral": ephemeral}))
+        return FakeFollowupMessage(self.inter, content)
+
+
+class FakeFollowupMessage:
+    """A followup message (ephemeral ones too) that can be edited later."""
+
+    def __init__(self, inter, content):
+        self.inter, self.content = inter, content
+
+    async def edit(self, content=None, **kw):
+        self.content = content
+        self.inter.answers.append(("followup_edit", {"content": content}))
 
 
 class FakeInteraction:

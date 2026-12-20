@@ -296,6 +296,10 @@ def queue_orders(statuses: Sequence[str]) -> list[tuple[Order, int]]:
     return [(Order.from_row(r), r["since"]) for r in rows]
 
 
+def count_status(status: str) -> int:
+    return _q1("SELECT COUNT(*) AS n FROM orders WHERE status=?", (status,))["n"]
+
+
 def expired_holds(now: int) -> list[Order]:
     """Unpaid orders whose hold has run out."""
     rows = _q("SELECT * FROM orders WHERE status='awaiting_payment' AND hold_until<?", (now,))

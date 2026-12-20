@@ -157,3 +157,43 @@ def new_account(uid: int, code: str) -> Order:
 
 def ask_refund(uid: int, code: str) -> Order:
     return orders.transition(code, "ask_refund", uid).order
+
+
+# ═════════════════════════ sign-in codes ═════════════════════════
+
+CODE_EVERY_SECONDS = 20     # one check per order this often
+CODE_MAX_PER_ORDER = 15     # then the buyer asks staff
+_code_last: dict[str, int] = {}   # in memory: resets on restart, which is fine
+_code_count: dict[str, int] = {}
+
+
+def code_request(uid: int, code: str, is_staff: bool, now: int) -> tuple[Order, list[str]]:
+    """May this user get a sign-in code for this order now? Returns (order, its account emails).
+
+    Only the order's own accounts, only while the buyer is checking out (login sent, before the
+    deadline), and rate-limited. Raises NotAllowed with a message for the buyer.
+    """
+    o = owns(uid, code, is_staff)
+    if o.status != "login_sent":
+        raise NotAllowed(f"Sign-in codes are only available while you check out on {config.RETAILER}.")
+    if o.login_deadline and now >= o.login_deadline:
+        raise NotAllowed("The login window for this order has ended. Type in your order thread if you need help.")
+    wait = _code_last.get(o.code, 0) + CODE_EVERY_SECONDS - now
+    if wait > 0:
+        raise NotAllowed(f"Please wait {wait} seconds before checking again.")
+    if _code_count.get(o.code, 0) >= CODE_MAX_PER_ORDER:
+        raise NotAllowed("That's the most code checks for this order. Ask staff in your order thread.")
+    emails = [w.email for w in repo.order_wins(o.code, ("sold", "used")) if w.email]
+    if not emails:
+        raise NotAllowed("This order has no account email to look up. Ask staff in your order thread.")
+    _code_last[o.code] = now
+    _code_count[o.code] = _code_count.get(o.code, 0) + 1
+    return o, emails
+
+
+def record_code_fetch(uid: int, code: str, email: str | None, age_seconds: int | None) -> None:
+    """Keep each code request in the order's history: found or not, masked email. Never the code."""
+    with db.transaction():
+        repo.add_event(uid, code, "code_fetched", data={"found": email is not None,
+                                                         "email": util.mask_email(email) if email else None,
+                                                         "age_s": age_seconds})

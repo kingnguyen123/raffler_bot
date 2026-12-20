@@ -10,9 +10,10 @@ import discord
 
 from raffler import config
 from raffler.buyer import logic, modals, views
-from raffler.shared import cards, db, orders, perms, threads, ui
+from raffler.shared import cards, db, mail_codes, orders, perms, threads, ui, util
 from raffler.shared.db import repo
-from raffler.shared.util import money
+from raffler.shared.ui import ts
+from raffler.shared.util import mask_email, money
 from raffler.shared.orders import NotAllowed
 
 log = logging.getLogger("raffler.buyer")
@@ -212,6 +213,87 @@ async def h_alerts(inter, args):
     log.info("alerts user=%s on=%s", inter.user.id, role not in inter.user.roles)
 
 
+# ═════════════════════════ sign-in codes ═════════════════════════
+
+CODE_POLL_SECONDS = 5                    # how often a waiting message checks again
+_code_waiters: dict[str, asyncio.Task] = {}  # order code -> the background wait for its code
+
+
+def _code_text(found) -> str:
+    return (f"🔑 Newest code for `{mask_email(found.email)}`:\n# {found.code}\n"
+            f"Sent at **{ts(found.sent_at, 't')}** ({ts(found.sent_at, 'R')}). "
+            f"Asked {config.RETAILER} for a new code after that? Wait a few seconds and press again "
+            f"– older codes stop working.\n-# Only you can see this")
+
+
+def _resend_text(emails: list[str]) -> str:
+    return (f"⌛ No code after {config.CODE_WAIT_MINUTES} minutes for "
+            f"{', '.join(f'`{mask_email(e)}`' for e in emails)}.\n"
+            f"On {config.RETAILER}, tap **Resend code**, then press **Get sign-in code** again.")
+
+
+async def h_code(inter, args):
+    """Get sign-in code: the newest Target code for this order's account(s), shown only to the presser.
+    If there's none yet, keep watching for a few minutes and change the message when it arrives."""
+    watcher = mail_codes.watcher
+    if watcher is None:
+        return await ui.deny(inter, "Sign-in codes aren't set up. Ask staff in your order thread.")
+    o, emails = logic.code_request(inter.user.id, args[0] if args else "", perms.is_staff(inter.user), util.now())
+    await inter.response.defer(ephemeral=True, thinking=True)  # Gmail can take a few seconds
+    try:
+        await asyncio.wait_for(watcher.check_now(), timeout=20)  # shared with anyone else pressing right now
+    except Exception as e:
+        log.warning("code check failed order=%s user=%s err=%r", o.code, inter.user.id, e)
+        return await inter.followup.send("Couldn't reach the code inbox right now. Try again in a minute, or ask "
+                                         "staff in your order thread.", ephemeral=True)
+    now = util.now()
+    found = watcher.get(emails, now)
+    age = now - found.sent_at if found else None
+    log.info("code request order=%s user=%s emails=%s found=%s age_s=%s", o.code, inter.user.id,
+             ",".join(mask_email(e) for e in emails), found is not None, age)  # never the code
+    logic.record_code_fetch(inter.user.id, o.code, found.email if found else None, age)
+    if found is not None:
+        return await inter.followup.send(_code_text(found), ephemeral=True)
+    msg = await inter.followup.send(
+        f"⏳ No code yet for {', '.join(f'`{mask_email(e)}`' for e in emails)}.\n"
+        f"Ask {config.RETAILER} to send a sign-in code. I'll keep checking for {config.CODE_WAIT_MINUTES} minutes "
+        f"and show it **here** as soon as it arrives.", ephemeral=True, wait=True)
+    old = _code_waiters.pop(o.code, None)
+    if old is not None:  # a newer press takes over
+        old.cancel()
+    _code_waiters[o.code] = asyncio.create_task(_wait_for_code(inter.user.id, o.code, emails, msg, now))
+
+
+async def _wait_for_code(uid: int, order_code: str, emails: list[str], msg, started: int) -> None:
+    """Check again every few seconds; change the buyer's message to the code, or to "tap Resend code"."""
+    watcher = mail_codes.watcher
+    try:
+        while util.now() - started < config.CODE_WAIT_MINUTES * 60:
+            await asyncio.sleep(CODE_POLL_SECONDS)
+            try:
+                await asyncio.wait_for(watcher.check_now(), timeout=20)
+            except Exception as e:
+                log.debug("code wait check failed order=%s err=%r", order_code, e)
+                continue
+            now = util.now()
+            found = watcher.get(emails, now)
+            if found is not None:
+                log.info("code wait found order=%s user=%s email=%s waited_s=%d", order_code, uid,
+                         mask_email(found.email), now - started)
+                logic.record_code_fetch(uid, order_code, found.email, now - found.sent_at)
+                await msg.edit(content=_code_text(found))
+                return
+        log.info("code wait timeout order=%s user=%s minutes=%d", order_code, uid, config.CODE_WAIT_MINUTES)
+        await msg.edit(content=_resend_text(emails))
+    except discord.HTTPException as e:
+        log.warning("edit failed call=code_wait order=%s status=%s err=%s", order_code, e.status, e.text)
+    except Exception:
+        log.exception("code wait failed order=%s", order_code)
+    finally:
+        if _code_waiters.get(order_code) is asyncio.current_task():
+            _code_waiters.pop(order_code, None)
+
+
 # custom_id prefix → handler. Keep these names: buttons already posted on Discord use them.
 HANDLERS = {
     "nav": h_nav,
@@ -235,5 +317,6 @@ HANDLERS = {
     "ordref": h_ordref,
     "browse_store": h_browse_store,
     "alerts": h_alerts,
+    "code": h_code,
 }
 

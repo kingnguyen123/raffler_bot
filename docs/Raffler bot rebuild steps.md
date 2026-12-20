@@ -847,6 +847,8 @@ Build in two releases, as the guide suggests.
 
 ## Step 20: sign-in codes from Gmail (Phase 7)
 
+> **Built.** Win accounts are iCloud Hide My Email addresses that forward to one Gmail. Hide My Email rewrites the sender, so codes are matched by **subject** (`…to sign in to your Target.com account`, code in the subject) and the **To** address, not by sender; `CODE_SENDER` is gone. Instead of one Gmail login per button press, `shared/mail_codes.py` keeps **one IMAP connection** (read-only, headers only, new messages only by UID), checked every 5 s while any order is in `login_sent`; simultaneous presses share one check. The newest code per account wins by Date, then by Gmail UID, so a slow older code never replaces a newer one. The **Get sign-in code** button is on the login card and the order card, only when `MAIL_USER` and `MAIL_APP_PASSWORD` are set.
+
 Answer the two open questions in the guide first (Target's sender address and code length; one inbox or several). Save one real code email in `tests/fixtures/` with the code changed.
 
 1. Create a separate Gmail for the win accounts, turn on 2-Step Verification, create an app password, fill the `MAIL_*` and `CODE_*` settings.

@@ -1,6 +1,6 @@
 """Staff screens: the queue card, the login card and the info posts. Read-only."""
 from raffler import config
-from raffler.shared import address, orders, texts, util
+from raffler.shared import address, mail_codes, orders, texts, util
 from raffler.shared.db import repo
 from raffler.shared.db.models import IN_HAND, OPEN_STATUSES, Order
 from raffler.shared.ui import (D, G, GREEN, ORANGE, P, S, SLATE, STATUS, TEAL, T, btn, card, items_text, jump, link,
@@ -102,7 +102,9 @@ def login_view(o: Order, details: str, deadline: int):
         T(f"Check out on {config.RETAILER} by **{ts(deadline)}** ({ts(deadline, 'R')}).\n"
           f"• Use **your own** shipping address and card – apartment/unit on Address Line 1.\n"
           f"• When it goes through, remove your card and address from the account.\n"
-          f"• Then tap **I placed my {config.RETAILER} order** on your order card."),
+          f"• Then tap **I placed my {config.RETAILER} order** on your order card."
+          + (f"\n• {config.RETAILER} asks for a code? Tap **Get sign-in code**." if mail_codes.watcher else "")),
+        row(btn("Get sign-in code", f"code:{o.code}", P, "🔑")) if mail_codes.watcher else None,
         color=GREEN))
 
 
