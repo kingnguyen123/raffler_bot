@@ -44,6 +44,9 @@ class SlowGmail:
     def noop(self):
         pass
 
+    def select(self, box, readonly=False):  # no list(): the watcher reads the Inbox only
+        assert readonly
+
     def uid(self, command, *args):
         if command == "SEARCH":
             with self._lock:

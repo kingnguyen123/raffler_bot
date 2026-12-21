@@ -11,6 +11,10 @@ reads only the headers of NEW code emails, and keeps a small list in memory:
 
 A buyer's button press just looks in that list, so 1 or 100 presses cost the same one Gmail check.
 Codes are never logged.
+
+The same check also picks up Target ORDER CONFIRMATIONS ("Thanks for shopping with us! Here's your
+order #:902003916437093."), so the bot can fill in the order number by itself (see confirmations.py).
+Gmail sometimes puts these in Spam, so the watcher reads the Inbox AND the Spam folder.
 """
 import asyncio
 import datetime
@@ -31,6 +35,9 @@ log = logging.getLogger("raffler.mail")
 # Words every Target sign-in email has in its subject:
 #   "Enter code 055805 to sign in to your Target.com account"
 SUBJECT_WORDS = "to sign in to your Target.com account"
+# ...and every order confirmation:  "Thanks for shopping with us! Here's your order #:902003916437093."
+CONFIRM_WORDS = "Thanks for shopping with us"
+CONFIRM_REGEX = r"order\s*#\s*:?\s*(\d{6,20})"
 
 
 @dataclass(frozen=True)
@@ -46,6 +53,15 @@ class Code:
         return other is None or (self.sent_at, self.uid) > (other.sent_at, other.uid)
 
 
+@dataclass(frozen=True)
+class Confirmation:
+    email: str      # the win account the order was placed on
+    number: str     # the Target order number
+    sent_at: int
+    uid: int = 0
+    folder: str = "INBOX"
+
+
 # ═════════════════════════ reading one email (pure: no network, easy to test) ═════════════════════════
 
 def _decode(value: str | None) -> str:
@@ -53,25 +69,36 @@ def _decode(value: str | None) -> str:
     return str(email.header.make_header(email.header.decode_header(value or "")))
 
 
-def parse_headers(raw: bytes, uid: int = 0) -> list[Code]:
-    """The codes in one email's headers: one per address in its To line. [] if it isn't a code email."""
+def _read(raw: bytes, words: str, regex: str) -> tuple[str, int, list[str]] | None:
+    """(the number found in the subject, sent time, To addresses), or None if it isn't that kind of email."""
     msg = email.message_from_bytes(raw)
     subject = _decode(msg.get("Subject"))
-    if SUBJECT_WORDS.lower() not in subject.lower():
-        return []
-    found = re.search(config.CODE_REGEX, subject)
+    if words.lower() not in subject.lower():
+        return None
+    found = re.search(regex, subject, re.IGNORECASE)
     if not found:
-        return []
+        return None
     try:
         when = parsedate_to_datetime(msg.get("Date"))
     except (TypeError, ValueError):
-        return []
+        return None
     if when.tzinfo is None:  # a date marked "-0000" has no zone: it means UTC, not this computer's time
         when = when.replace(tzinfo=datetime.timezone.utc)
-    sent_at = int(when.timestamp())
     # "Hide My Email <mastery.magma06@icloud.com>"  ->  "mastery.magma06@icloud.com"
     addresses = [addr.lower() for _, addr in getaddresses(msg.get_all("To", [])) if "@" in addr]
-    return [Code(addr, found.group(1), sent_at, uid) for addr in addresses]
+    return found.group(1), int(when.timestamp()), addresses
+
+
+def parse_headers(raw: bytes, uid: int = 0) -> list[Code]:
+    """The codes in one email's headers: one per address in its To line. [] if it isn't a code email."""
+    got = _read(raw, SUBJECT_WORDS, config.CODE_REGEX)
+    return [Code(addr, got[0], got[1], uid) for addr in got[2]] if got else []
+
+
+def parse_confirmation(raw: bytes, uid: int = 0, folder: str = "INBOX") -> list[Confirmation]:
+    """The order confirmation in one email's headers, one per To address. [] if it isn't one."""
+    got = _read(raw, CONFIRM_WORDS, CONFIRM_REGEX)
+    return [Confirmation(addr, got[0], got[1], uid, folder) for addr in got[2]] if got else []
 
 
 # ═════════════════════════ the inbox watcher ═════════════════════════
@@ -82,7 +109,9 @@ class Watcher:
     def __init__(self, host: str, user: str, password: str):
         self.host, self.user, self.password = host, user, password
         self.codes: dict[str, Code] = {}      # account email -> newest code
-        self.last_uid: int | None = None      # the newest message already read
+        self.confirmations: list[Confirmation] = []   # found, not yet handled by the bot
+        self.folders: list[str] | None = None  # INBOX and Spam, found once after logging in
+        self.last_uid: dict[str, int] = {}    # folder -> the newest message already read there
         self.conn: imaplib.IMAP4_SSL | None = None
         self._running: asyncio.Task | None = None
 
@@ -101,6 +130,11 @@ class Watcher:
         found = [c for e in emails if (c := self.codes.get(e.lower())) and c.sent_at >= oldest]
         return max(found, key=lambda c: (c.sent_at, c.uid), default=None)
 
+    def take_confirmations(self) -> list[Confirmation]:
+        """The order confirmations found since the last call (each one is handed out once)."""
+        found, self.confirmations = self.confirmations, []
+        return found
+
     # --- the Gmail conversation (runs in a worker thread so the bot never freezes) ---
 
     def _connect(self) -> imaplib.IMAP4_SSL:
@@ -108,10 +142,25 @@ class Watcher:
             started = time.monotonic()
             self.conn = imaplib.IMAP4_SSL(self.host)
             self.conn.login(self.user, self.password)   # the password is never logged
-            self.conn.select("INBOX", readonly=True)    # read-only: the bot never changes your mail
             log.info("mail connected user=%s ms=%d", util.mask_email(self.user),
                      (time.monotonic() - started) * 1000)
         return self.conn
+
+    def _find_folders(self, conn) -> list[str]:
+        """INBOX plus the Spam folder. Gmail marks Spam with \\Junk (its name changes with the language)."""
+        folders = ["INBOX"]
+        try:
+            _, lines = conn.list()
+            for line in lines or []:
+                text = line.decode(errors="replace") if isinstance(line, bytes) else str(line)
+                if "\\Junk" in text:
+                    found = re.search(r'"([^"]+)"\s*$', text) or re.search(r"(\S+)\s*$", text)
+                    folders.append(found.group(1))
+                    break
+        except (imaplib.IMAP4.error, AttributeError):
+            pass
+        log.info("mail folders=%s", ",".join(folders))
+        return folders
 
     def _check(self) -> None:
         started = time.monotonic()
@@ -121,31 +170,47 @@ class Watcher:
             log.warning("mail check failed, reconnecting err=%s", e)
             self.conn = None                             # Gmail dropped us: start over once
             new = self._read_new()
-        for c in new:
+        codes = [c for c in new if isinstance(c, Code)]
+        for c in codes:
             if c.newer_than(self.codes.get(c.email)):  # a late, older code never replaces a newer one
                 self.codes[c.email] = c
+        self.confirmations += [c for c in new if isinstance(c, Confirmation)]
         self._forget_old()
-        log.debug("mail check new_codes=%d known=%d ms=%d", len(new), len(self.codes),
-                  (time.monotonic() - started) * 1000)
+        log.debug("mail check new_codes=%d new_confirmations=%d known=%d ms=%d", len(codes),
+                  len(new) - len(codes), len(self.codes), (time.monotonic() - started) * 1000)
 
-    def _read_new(self) -> list[Code]:
+    def _read_new(self) -> list[Code | Confirmation]:
         conn = self._connect()
         conn.noop()                                      # lets Gmail tell us about new mail
-        if self.last_uid is None:                        # first check: just the last day
+        if self.folders is None:
+            self.folders = self._find_folders(conn)
+        found: list[Code | Confirmation] = []
+        for folder in self.folders:
+            found += self._read_folder(conn, folder)
+        return found
+
+    def _read_folder(self, conn, folder: str) -> list[Code | Confirmation]:
+        conn.select(f'"{folder}"', readonly=True)        # read-only: the bot never changes your mail
+        last = self.last_uid.get(folder)
+        subjects = f'OR SUBJECT "{SUBJECT_WORDS}" SUBJECT "{CONFIRM_WORDS}"'
+        if last is None:                                 # first check: just the last day
             day = time.strftime("%d-%b-%Y", time.gmtime(util.now() - 86400))
-            query = f'(SINCE {day} SUBJECT "{SUBJECT_WORDS}")'
+            query = f"(SINCE {day} {subjects})"
         else:                                            # later checks: only messages after the last one
-            query = f'(UID {self.last_uid + 1}:* SUBJECT "{SUBJECT_WORDS}")'
+            query = f"(UID {last + 1}:* {subjects})"
         _, data = conn.uid("SEARCH", None, query)
-        uids = [int(u) for u in data[0].split() if self.last_uid is None or int(u) > self.last_uid]
+        uids = [int(u) for u in data[0].split() if last is None or int(u) > last]
         if not uids:
             return []
         # Only the three header lines we need – tiny, fast, and the email body is never downloaded.
         _, parts = conn.uid("FETCH", ",".join(map(str, uids)), "(BODY.PEEK[HEADER.FIELDS (TO SUBJECT DATE)])")
-        codes = [c for part in parts if isinstance(part, tuple)
-                 for c in parse_headers(part[1], _uid_of(part[0]))]
-        self.last_uid = max(uids)
-        return codes
+        found: list[Code | Confirmation] = []
+        for part in parts:
+            if isinstance(part, tuple):
+                uid = _uid_of(part[0])
+                found += parse_headers(part[1], uid) + parse_confirmation(part[1], uid, folder)
+        self.last_uid[folder] = max(uids)
+        return found
 
     def _forget_old(self) -> None:
         oldest = util.now() - config.CODE_MAX_AGE_MINUTES * 60

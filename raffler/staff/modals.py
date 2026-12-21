@@ -5,9 +5,9 @@ import logging
 import discord
 
 from raffler import config, logging_setup
-from raffler.shared import cards, threads, ui
+from raffler.shared import cards, ui
 from raffler.shared.orders import NotAllowed
-from raffler.staff import logic, views
+from raffler.staff import login, logic
 
 log = logging.getLogger("raffler.staff")
 
@@ -31,14 +31,9 @@ class LoginModal(discord.ui.Modal):
             return await ui.deny(inter, str(e))
         log.info("login sent order=%s accounts=%d by=%s", o.code, accounts, inter.user.id)  # never the text
         await cards.after_change(inter, o)
-        try:
-            ch = await threads.order_channel(o)
-            await ch.send(view=views.login_view(o, details, o.login_deadline),
-                          allowed_mentions=discord.AllowedMentions(users=True))
-        except discord.HTTPException as e:
-            log.error("send failed call=login_card order=%s status=%s err=%s", o.code, e.status, e.text)
-            await inter.followup.send(f"⚠️ The order is marked **login sent**, but posting the login in the buyer's "
-                                      f"thread failed ({e.status}). Send it to them by hand.", ephemeral=True)
+        if not await login.post_login(o, details):
+            await inter.followup.send("⚠️ The order is marked **login sent**, but posting the login in the buyer's "
+                                      "thread failed. Send it to them by hand.", ephemeral=True)
 
     async def on_error(self, inter: discord.Interaction, error: Exception):
         log.error("modal failed order=%s", self.code, exc_info=error)

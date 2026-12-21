@@ -325,8 +325,26 @@ def sales_since(seller_id: int, since: int) -> tuple[int, int]:
     return row["n"], row["cents"]
 
 
-def count_status(status: str) -> int:
-    return _q1("SELECT COUNT(*) AS n FROM orders WHERE status=?", (status,))["n"]
+def count_status(*statuses: str) -> int:
+    return _q1(f"SELECT COUNT(*) AS n FROM orders WHERE status IN ({_marks(statuses)})", statuses)["n"]
+
+
+def orders_for_account(email: str, statuses: Sequence[str]) -> list[Order]:
+    """Orders in these statuses that use this win account (sold or used wins), oldest first."""
+    rows = _q(f"SELECT DISTINCT o.* FROM orders o JOIN wins w ON w.order_code=o.code "
+              f"WHERE lower(w.email)=? AND w.status IN ('sold','used') AND o.status IN ({_marks(statuses)}) "
+              f"ORDER BY o.created_at, o.code", (email.lower(), *statuses))
+    return [Order.from_row(r) for r in rows]
+
+
+def set_account_number(order_code: str, email: str, number: str) -> int:
+    """Save the retailer order number on every win of this order that uses this account."""
+    return _ex("UPDATE wins SET target_order=? WHERE order_code=? AND lower(email)=? AND status IN ('sold','used')",
+               (number, order_code, email.lower())).rowcount
+
+
+def last_event_at(order_code: str, action: str) -> int | None:
+    return _q1("SELECT MAX(at) AS t FROM events WHERE order_code=? AND action=?", (order_code, action))["t"]
 
 
 def expired_holds(now: int) -> list[Order]:

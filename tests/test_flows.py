@@ -101,7 +101,7 @@ async def test_double_click_checkout(discord_env):
     assert len(repo.orders_for_user(BUYER)) == 1
 
 
-async def test_pay_and_verify_and_login_and_complete(discord_env):
+async def test_pay_and_verify_and_login_and_complete(manual_login, discord_env):
     o, _ = await checkout(discord_env)
     thread = discord_env.my_orders.threads[0]
     order_card = card_msg(thread, o.order_msg_id)
@@ -186,7 +186,7 @@ async def test_someone_elses_order(discord_env):
     assert repo.get_order(o.code).status == "awaiting_payment"
 
 
-async def test_target_cancel_new_account_twice_then_refund(discord_env):
+async def test_target_cancel_new_account_twice_then_refund(manual_login, discord_env):
     from raffler import config
     o, _ = await checkout(discord_env, pid=product(wins=6))
     queue_card = card_msg(discord_env.queue, o.queue_msg_id)
@@ -209,7 +209,7 @@ async def test_target_cancel_new_account_twice_then_refund(discord_env):
     assert repo.get_order(o.code).status == "refunded"
 
 
-async def test_buyer_fault_credit_used_next_time(discord_env):
+async def test_buyer_fault_credit_used_next_time(manual_login, discord_env):
     o, _ = await checkout(discord_env)
     repo.update_order(o.code, status="ordered")
     queue_card = card_msg(discord_env.queue, o.queue_msg_id)

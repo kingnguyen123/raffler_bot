@@ -13,7 +13,7 @@ from discord.ext import commands, tasks
 
 from raffler import config, logging_setup
 from raffler.buyer import buttons as buyer_buttons, views as buyer_views
-from raffler.shared import cards, db, mail_codes, orders, runtime, stock, ui, util
+from raffler.shared import cards, confirmations, db, mail_codes, orders, runtime, stock, ui, util
 from raffler.shared.db import migrate, repo
 from raffler.staff import buttons as staff_buttons, views as staff_views
 
@@ -190,11 +190,14 @@ _mail_failures = {"n": 0}
 
 @tasks.loop(seconds=5)
 async def mail_loop():
-    """Check the code inbox every few seconds, but only while some buyer is checking out."""
-    if mail_codes.watcher is None or not repo.count_status("login_sent"):
+    """Check the mail (Inbox + Spam) every few seconds, but only while some order waits on a sign-in code
+    or a Target order confirmation."""
+    if mail_codes.watcher is None or not repo.count_status(*confirmations.WAITING):
         return
     try:
         await asyncio.wait_for(mail_codes.watcher.check_now(), timeout=30)
+        await confirmations.handle_new(mail_codes.watcher)
+        await buyer_buttons.remind_resend(mail_codes.watcher, util.now())
         if _mail_failures["n"]:
             log.info("mail check ok again after failures=%d", _mail_failures["n"])
         _mail_failures["n"] = 0

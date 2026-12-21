@@ -15,6 +15,7 @@ from raffler.shared.db import repo
 from raffler.shared.ui import ts
 from raffler.shared.util import mask_email, money
 from raffler.shared.orders import NotAllowed
+from raffler.staff import login as staff_login
 
 log = logging.getLogger("raffler.buyer")
 
@@ -119,8 +120,12 @@ async def place_order(inter, ship_address: str | None):
     await cards.refresh_queue_card(order)
     await cards.post_split_orders(order)  # paid in full with credit: the in-hand part gets its own card
     if order.status == "paid":  # fully covered by store credit
-        todo = "ship it" if orders.is_in_hand(order.code) else "send the login"
-        await cards.ping_staff(order, f"paid with store credit – please {todo}.")
+        if staff_login.will_auto_send(order):
+            await cards.ping_staff(order, "paid with store credit – sending the login now.")
+            await staff_login.auto_send(order)
+        else:
+            todo = "ship it" if orders.is_in_hand(order.code) else "send the login"
+            await cards.ping_staff(order, f"paid with store credit – please {todo}.")
         for child in repo.child_orders(order.code):
             await cards.ping_staff(child, "paid with store credit – please ship it.")
 
@@ -171,7 +176,11 @@ async def h_placed(inter, args):
 async def h_repl(inter, args):
     o = await _act(inter, args[0], logic.new_account)
     if o:
-        await cards.ping_staff(o, "buyer picked a **new account** – new accounts are assigned, please send the login.")
+        if staff_login.will_auto_send(o):
+            await cards.ping_staff(o, "buyer picked a **new account** – new accounts are assigned, sending the login now.")
+            await staff_login.auto_send(o)
+        else:
+            await cards.ping_staff(o, "buyer picked a **new account** – new accounts are assigned, please send the login.")
 
 
 async def h_refund(inter, args):
@@ -229,7 +238,42 @@ def _code_text(found) -> str:
 def _resend_text(emails: list[str]) -> str:
     return (f"⌛ No code after {config.CODE_WAIT_MINUTES} minutes for "
             f"{', '.join(f'`{mask_email(e)}`' for e in emails)}.\n"
-            f"On {config.RETAILER}, tap **Resend code**, then press **Get sign-in code** again.")
+            f"On the {config.RETAILER} sign-in page, click **Resend code**, then press **Get sign-in code** again.")
+
+
+RESEND_STALE_MINUTES = 15   # a login older than this (e.g. the bot was off) gets no late reminder
+
+
+async def remind_resend(watcher, now: int) -> int:
+    """CODE_WAIT_MINUTES after the login went out, if no sign-in code has reached the inbox for the
+    order's accounts, ping the buyer ONCE to click Resend code on the Target sign-in page.
+    Call it right after a successful mail check. Returns how many buyers were reminded."""
+    wait = config.CODE_WAIT_MINUTES * 60
+    reminded = 0
+    for o, since in repo.queue_orders(("login_sent",)):
+        if now - since < wait:
+            break  # oldest first: the rest were sent later
+        key = f"resend:{o.code}:{since}"  # since: a login sent again (new account) gets its own reminder
+        if repo.get_setting(key):
+            continue
+        with db.transaction():
+            repo.set_setting(key, now)  # saved first, so a restart never pings twice
+        if now - since > (config.CODE_WAIT_MINUTES + RESEND_STALE_MINUTES) * 60:
+            continue
+        if o.login_deadline and now >= o.login_deadline:
+            continue
+        emails = [w.email for w in repo.order_wins(o.code, ("sold", "used")) if w.email]
+        found = watcher.get(emails, now) if emails else None
+        if not emails or (found is not None and found.sent_at >= since - 60):
+            continue  # a code came in after the login: nothing to remind
+        log.info("resend reminder order=%s emails=%s waited_s=%d", o.code,
+                 ",".join(mask_email(e) for e in emails), now - since)
+        accounts = ", ".join(f"`{mask_email(e)}`" for e in emails)
+        await cards.ping_buyer(o, f"⌛ no {config.RETAILER} sign-in code has come in yet for {accounts}. "
+                                  f"On the {config.RETAILER} sign-in page, click **Resend code** – then press "
+                                  f"**Get sign-in code** on your order card.")
+        reminded += 1
+    return reminded
 
 
 async def h_code(inter, args):

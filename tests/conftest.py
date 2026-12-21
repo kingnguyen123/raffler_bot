@@ -50,3 +50,10 @@ def discord_env(conn, clock, monkeypatch):
     monkeypatch.setattr(perms, "is_staff", lambda m: m.id == 7)
     monkeypatch.setattr(perms, "is_admin", lambda m: m.id == 7)
     return env
+
+
+@pytest.fixture
+def manual_login(monkeypatch):
+    """Staff press Send login themselves (AUTO_SEND_LOGIN off), like before auto-send existed."""
+    from raffler import config
+    monkeypatch.setattr(config, "AUTO_SEND_LOGIN", False)

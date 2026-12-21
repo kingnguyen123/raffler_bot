@@ -36,6 +36,9 @@ TIMEZONE = "America/Chicago"
 HOLD_MINUTES = 600
 # How long a buyer has to check out on Target after getting the login (minutes).
 LOGIN_WINDOW_MINUTES = 120
+# Send the login by itself as soon as a raffle order is paid (verified, paid with credit, or a new
+# account after a Target cancel). False = staff press Send login, like before.
+AUTO_SEND_LOGIN = True
 # Default per-person limit for new products.
 DEFAULT_LIMIT = 3
 # Replacement accounts per order when Target cancels (then refund).

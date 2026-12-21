@@ -11,7 +11,7 @@ from raffler.shared.db import repo
 from raffler.shared.db.models import Order
 from raffler.shared.orders import NotAllowed, Result
 from raffler.shared.util import money
-from raffler.staff import logic, modals, views
+from raffler.staff import login, logic, modals, views
 
 log = logging.getLogger("raffler.staff")
 
@@ -46,10 +46,13 @@ async def h_sverify(inter, args):
     if r:
         if orders.is_in_hand(r.order.code):
             await cards.ping_buyer(r.order, "✅ payment verified – we're packing your items.")
+        elif login.will_auto_send(r.order):
+            await cards.ping_buyer(r.order, "✅ payment verified – here's your login.")
         else:
             await cards.ping_buyer(r.order, "✅ payment verified – your login is coming next.")
         if r.outcome and r.outcome.startswith("split:"):  # mixed order: the in-hand part got its own order
             await cards.post_split_orders(r.order)
+        await login.auto_send(r.order)
 
 
 async def h_sreject(inter, args):

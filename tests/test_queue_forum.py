@@ -49,7 +49,7 @@ async def test_unpaid_orders_get_no_post(forum, discord_env):
     assert discord_env.queue.sent == []  # nor a card in the old channel
 
 
-async def test_post_follows_the_order_to_done(forum, discord_env):
+async def test_post_follows_the_order_to_done(manual_login, forum, discord_env):
     code = order_in("awaiting_payment", product())
     o = orders.transition(code, "payment_sent", BUYER, paid_from="@alex").order
     await cards.refresh_queue_card(o)

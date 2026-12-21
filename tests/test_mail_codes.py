@@ -32,24 +32,36 @@ def test_encoded_subject_and_capital_letters():
 
 
 class FakeGmail:
-    """Answers the two IMAP calls the watcher makes, and counts the checks."""
+    """Answers the IMAP calls the watcher makes, with an Inbox and a Spam folder, and counts the checks."""
 
-    def __init__(self, mails: dict[int, bytes]):
-        self.mails, self.searches = mails, 0
+    SPAM = "[Gmail]/Spam"
+
+    def __init__(self, mails: dict[int, bytes], spam: dict[int, bytes] | None = None):
+        self.boxes = {"INBOX": mails, self.SPAM: spam or {}}
+        self.mails, self.spam = mails, self.boxes[self.SPAM]
+        self.checks, self.selected = 0, None
 
     def noop(self):
-        pass
+        self.checks += 1
+
+    def list(self):
+        return "OK", [b'(\\HasNoChildren) "/" "INBOX"', b'(\\HasChildren \\Noselect) "/" "[Gmail]"',
+                      b'(\\HasNoChildren \\Junk) "/" "[Gmail]/Spam"']
+
+    def select(self, box, readonly=False):
+        assert readonly, "the bot must never change the mailbox"
+        self.selected = box.strip('"')
 
     def uid(self, command, *args):
+        mails = self.boxes[self.selected]
         if command == "SEARCH":
-            self.searches += 1
             query = args[1]
             first = int(query.split("UID ")[1].split(":")[0]) if "UID " in query else 0
             # like Gmail, "UID n:*" also returns the newest message even when it's older than n
-            hits = [u for u in self.mails if u >= first] or [max(self.mails)]
+            hits = [u for u in mails if u >= first] or ([max(mails)] if mails else [])
             return "OK", [" ".join(map(str, hits)).encode()]
         wanted = [int(u) for u in args[0].split(",")]
-        return "OK", [(f"{u} (UID {u} BODY[HEADER] {{1}}".encode(), self.mails[u]) for u in wanted]
+        return "OK", [(f"{u} (UID {u} BODY[HEADER] {{1}}".encode(), mails[u]) for u in wanted]
 
 
 def make_watcher(gmail, monkeypatch):
@@ -69,9 +81,9 @@ async def test_watcher_keeps_the_newest_code_per_account(monkeypatch):
     gmail.mails[3] = headers(code="333333", at=T0)  # a newer code arrives
     await w.check_now()
     assert w.get(["MASTERY.magma06@icloud.com"], T0 + 60).code == "333333"
-    assert w.last_uid == 3
+    assert w.last_uid["INBOX"] == 3
     await w.check_now()  # nothing new: the old messages aren't read again
-    assert w.last_uid == 3
+    assert w.last_uid["INBOX"] == 3
 
 
 async def test_old_codes_are_ignored(monkeypatch):
@@ -84,7 +96,7 @@ async def test_many_presses_at_once_share_one_gmail_check(monkeypatch):
     gmail = FakeGmail({1: headers()})
     w = make_watcher(gmail, monkeypatch)
     await asyncio.gather(*(w.check_now() for _ in range(20)))
-    assert gmail.searches == 1
+    assert gmail.checks == 1
 
 
 async def test_reconnects_when_gmail_drops_the_connection(monkeypatch):
@@ -96,7 +108,6 @@ async def test_reconnects_when_gmail_drops_the_connection(monkeypatch):
     w = make_watcher(Dropped(), monkeypatch)
     monkeypatch.setattr(mail_codes.imaplib, "IMAP4_SSL", lambda host: gmail)
     gmail.login = lambda user, password: None
-    gmail.select = lambda box, readonly=False: None
     await w.check_now()
     assert w.conn is gmail and w.get(["mastery.magma06@icloud.com"], T0 + 60).code == "123456"
 
