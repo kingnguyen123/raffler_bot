@@ -106,8 +106,9 @@ def parse_confirmation(raw: bytes, uid: int = 0, folder: str = "INBOX") -> list[
 class Watcher:
     """One IMAP connection and the list of recent codes. Use the single `watcher` below."""
 
-    def __init__(self, host: str, user: str, password: str):
+    def __init__(self, host: str, user: str, password: str, seller: str = ""):
         self.host, self.user, self.password = host, user, password
+        self.seller = seller                  # whose Gmail this is ("" = shared)
         self.codes: dict[str, Code] = {}      # account email -> newest code
         self.confirmations: list[Confirmation] = []   # found, not yet handled by the bot
         self.folders: list[str] | None = None  # INBOX and Spam, found once after logging in
@@ -142,7 +143,7 @@ class Watcher:
             started = time.monotonic()
             self.conn = imaplib.IMAP4_SSL(self.host)
             self.conn.login(self.user, self.password)   # the password is never logged
-            log.info("mail connected user=%s ms=%d", util.mask_email(self.user),
+            log.info("mail connected seller=%s user=%s ms=%d", self.seller or "-", util.mask_email(self.user),
                      (time.monotonic() - started) * 1000)
         return self.conn
 
@@ -159,7 +160,7 @@ class Watcher:
                     break
         except (imaplib.IMAP4.error, AttributeError):
             pass
-        log.info("mail folders=%s", ",".join(folders))
+        log.info("mail folders seller=%s folders=%s", self.seller or "-", ",".join(folders))
         return folders
 
     def _check(self) -> None:
@@ -167,7 +168,7 @@ class Watcher:
         try:
             new = self._read_new()
         except (imaplib.IMAP4.abort, imaplib.IMAP4.error, OSError) as e:
-            log.warning("mail check failed, reconnecting err=%s", e)
+            log.debug("mail check failed, reconnecting seller=%s err=%s", self.seller or "-", e)  # Mailboxes logs it
             self.conn = None                             # Gmail dropped us: start over once
             new = self._read_new()
         codes = [c for c in new if isinstance(c, Code)]
@@ -217,11 +218,54 @@ class Watcher:
         self.codes = {e: c for e, c in self.codes.items() if c.sent_at >= oldest}
 
 
+class Mailboxes:
+    """Every seller's Gmail, used like ONE watcher: the bot asks for a code or a confirmation and
+    gets it from whichever inbox it landed in. If one Gmail is down, the others still work."""
+
+    def __init__(self, watchers: list[Watcher]):
+        self.watchers = list(watchers)
+        self._failures: dict[str, int] = {}
+
+    def for_seller(self, name: str) -> Watcher | None:
+        """This seller's own inbox (for matching payments to the seller who was paid)."""
+        return next((w for w in self.watchers if w.seller.lower() == (name or "").lower()), None)
+
+    async def check_now(self) -> None:
+        """Check all inboxes at the same time. Raises only if every one of them failed."""
+        results = await asyncio.gather(*(w.check_now() for w in self.watchers), return_exceptions=True)
+        failed = 0
+        for w, r in zip(self.watchers, results):
+            key = w.seller or w.user
+            if isinstance(r, Exception):
+                failed += 1
+                n = self._failures[key] = self._failures.get(key, 0) + 1
+                if n in (1, 10) or n % 120 == 0:  # don't fill the log every 5 s
+                    log.warning("mail check failed seller=%s failures=%d err=%r", w.seller or "-", n, r)
+            elif self._failures.pop(key, 0):
+                log.info("mail check ok again seller=%s", w.seller or "-")
+        if self.watchers and failed == len(self.watchers):
+            raise next(r for r in results if isinstance(r, Exception))
+
+    def get(self, emails: list[str], now: int) -> Code | None:
+        found = [c for w in self.watchers if (c := w.get(emails, now))]
+        return max(found, key=lambda c: (c.sent_at, c.uid), default=None)
+
+    def take_confirmations(self) -> list[Confirmation]:
+        return [c for w in self.watchers for c in w.take_confirmations()]
+
+
+def make(mailboxes: list[tuple[str, str, str, str]]) -> Mailboxes | None:
+    """From config.MAILBOXES: one watcher per seller's Gmail. None when no Gmail is set."""
+    if not mailboxes:
+        return None
+    return Mailboxes([Watcher(host, user, password, seller) for seller, host, user, password in mailboxes])
+
+
 def _uid_of(fetch_line: bytes) -> int:
     """b'7 (UID 10453 BODY[HEADER.FIELDS ...] {123}' -> 10453"""
     found = re.search(rb"UID (\d+)", fetch_line)
     return int(found.group(1)) if found else 0
 
 
-# Made once at start-up by bot.py when MAIL_USER and MAIL_APP_PASSWORD are in .env.
-watcher: Watcher | None = None
+# Made once at start-up by bot.py from the sellers' Gmail settings in .env.
+watcher: Mailboxes | Watcher | None = None

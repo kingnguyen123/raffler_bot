@@ -87,12 +87,13 @@ class RafflerBot(commands.Bot):
         stock.mark_dirty("queue_summary")
         housekeeping.start()
         redraw_loop.start()
-        if config.MAIL_USER and config.MAIL_APP_PASSWORD:
-            mail_codes.watcher = mail_codes.Watcher(config.MAIL_IMAP_HOST, config.MAIL_USER, config.MAIL_APP_PASSWORD)
+        mail_codes.watcher = mail_codes.make(config.MAILBOXES)
+        if mail_codes.watcher is not None:
             mail_loop.start()
-            log.info("sign-in codes on inbox=%s", util.mask_email(config.MAIL_USER))
+            log.info("mail on inboxes=%s", ", ".join(f"{seller or 'shared'}:{util.mask_email(user)}"
+                                                      for seller, _, user, _ in config.MAILBOXES))
         else:
-            log.info("sign-in codes off (MAIL_USER / MAIL_APP_PASSWORD not set)")
+            log.info("mail off (no SELLER_n_MAIL_USER / SELLER_n_MAIL_APP_PASSWORD set)")
 
     async def on_ready(self) -> None:  # runs again after every reconnect: never sync here
         log.info("ready user=%s guild=%s", self.user, config.GUILD_ID)

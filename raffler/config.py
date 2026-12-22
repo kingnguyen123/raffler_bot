@@ -76,12 +76,34 @@ SELLERS_FROM_ENV = [s for s in (_seller_from_env(1, {k: h for k, (_, h) in _SELL
 # Who gets paid when the sellers are first created.
 DEFAULT_SELLER = os.environ.get("DEFAULT_SELLER", "").strip()
 
-# --- Target sign-in codes (Step 20) ---
-# The Gmail that Hide My Email forwards to. Codes are matched by subject and the To address,
-# because Hide My Email rewrites the sender for every account. Blank = the feature is off.
+# --- Each seller's Gmail: sign-in codes and Target confirmations (Step 20) ---
+# SELLER_1_MAIL_USER / SELLER_1_MAIL_APP_PASSWORD belong to SELLER_1_NAME, and so on. The bot reads
+# every seller's inbox (read-only), so a code or confirmation is found whichever Gmail it landed in.
+# Codes are matched by subject and the To address, because Hide My Email rewrites the sender.
+# The old single MAIL_USER / MAIL_APP_PASSWORD still works, as an inbox shared by everyone.
 MAIL_IMAP_HOST = os.environ.get("MAIL_IMAP_HOST", "imap.gmail.com")
 MAIL_USER = os.environ.get("MAIL_USER", "").strip()
 MAIL_APP_PASSWORD = os.environ.get("MAIL_APP_PASSWORD", "").replace(" ", "")
+
+
+def _mailboxes(env) -> list[tuple[str, str, str, str]]:
+    """[(seller name, IMAP host, Gmail address, app password)] for every seller with a Gmail set.
+    Seller "" = the old shared inbox. Spaces in an app password ("abcd efgh ...") are removed."""
+    found = []
+    for n in (1, 2):
+        user = env.get(f"SELLER_{n}_MAIL_USER", "").strip()
+        password = env.get(f"SELLER_{n}_MAIL_APP_PASSWORD", "").replace(" ", "")
+        if user and password:
+            name = env.get(f"SELLER_{n}_NAME", "").strip() or f"Seller {n}"
+            found.append((name, env.get(f"SELLER_{n}_MAIL_IMAP_HOST", "").strip() or "imap.gmail.com",
+                          user, password))
+    user, password = env.get("MAIL_USER", "").strip(), env.get("MAIL_APP_PASSWORD", "").replace(" ", "")
+    if user and password and user.lower() not in {m[2].lower() for m in found}:
+        found.append(("", env.get("MAIL_IMAP_HOST", "").strip() or "imap.gmail.com", user, password))
+    return found
+
+
+MAILBOXES = _mailboxes(os.environ)
 # No code this many minutes after "Get sign-in code"? The buyer is told to tap Resend code on Target.
 CODE_WAIT_MINUTES = 3
 CODE_REGEX = os.environ.get("CODE_REGEX", r"\b(\d{6})\b")
