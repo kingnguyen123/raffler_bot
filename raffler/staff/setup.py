@@ -4,7 +4,7 @@ import logging
 import discord
 
 from raffler import config
-from raffler.shared import cards, db, orders, texts
+from raffler.shared import cards, db, orders, texts, threads
 from raffler.shared.db import repo
 from raffler.shared.ui import G, ORANGE, P, btn
 from raffler.staff import views
@@ -121,7 +121,8 @@ async def run_setup(guild: discord.Guild) -> None:
     await cards.post_or_edit("drops_intro", cards.channel_for("drops"), views.info_view("drops", alerts_btn))
     await cards.redraw_stock_if_dirty(force=True)
     await cards.redraw_queue_summary_if_dirty(force=True)
-    log.info("setup done guild=%s", guild.id)
+    added = await threads.add_staff_to_all()
+    log.info("setup done guild=%s staff_added_to=%d", guild.id, added)
 
 
 async def setup_queue_forum(guild, category, staff, me, topic) -> None:

@@ -25,6 +25,9 @@ class FakeMessage:
 
     async def edit(self, view=None, **kw):
         self.view = view
+        if "content" in kw:
+            self.content = kw["content"]
+            self.allowed_mentions = kw.get("allowed_mentions")
         self.channel.edits.append(self)
 
     async def delete(self):

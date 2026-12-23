@@ -7,7 +7,7 @@ import re
 import discord
 
 from raffler import config
-from raffler.shared import db, runtime
+from raffler.shared import db, perms, runtime
 from raffler.shared.db import repo
 from raffler.shared.db.models import Order
 from raffler.shared.orders import NotAllowed
@@ -74,7 +74,49 @@ async def create_thread(member: discord.Member) -> discord.Thread:
     with db.transaction():
         repo.set_shop(member.id, thread.id)
     log.info("thread created user=%s thread=%s", member.id, thread.id)
+    await add_staff(thread)
     return thread
+
+
+async def add_staff(thread: discord.Thread) -> None:
+    """Make the thread show in every staff member's sidebar. Manage Threads already lets staff open it, but
+    Discord lists a private thread only for its members. Mentioning the Staff role adds them all. The mention
+    is put in by an edit, which doesn't notify anyone, then the message is deleted. Done once per thread."""
+    key = f"staff_in:{thread.id}"
+    if repo.get_setting(key):
+        return
+    role = perms.staff_role(thread.guild)
+    if role is None:
+        return
+    try:
+        await unarchive(thread)
+        msg = await thread.send("Adding staff…", allowed_mentions=discord.AllowedMentions.none())
+        await msg.edit(content=f"{role.mention} can see this thread.",
+                       allowed_mentions=discord.AllowedMentions(roles=[role]))
+        await msg.delete()
+    except discord.HTTPException as e:
+        log.warning("add staff failed thread=%s status=%s err=%s", thread.id, e.status, e.text)
+        return
+    with db.transaction():
+        repo.set_setting(key, 1)
+    log.info("staff added thread=%s", thread.id)
+
+
+async def add_staff_to_all() -> int:
+    """For /setup: add staff to order threads made before add_staff existed."""
+    parent = orders_parent()
+    if parent is None:
+        return 0
+    found = list(parent.threads)
+    with contextlib.suppress(discord.HTTPException):
+        async for t in parent.archived_threads(private=True, limit=None):
+            found.append(t)
+    done = 0
+    for t in found:
+        if t.name.startswith("orders-") and not repo.get_setting(f"staff_in:{t.id}"):
+            await add_staff(t)
+            done += 1
+    return done
 
 
 async def get_or_create_thread(member: discord.Member) -> Where:
